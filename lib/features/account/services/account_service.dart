@@ -95,7 +95,8 @@ class SessionInfo {
 
   String get role => profile.role;
   bool get mustChangePassword => profile.mustChangePassword;
-  String get name => profile.displayName.isNotEmpty ? profile.displayName : username;
+  String get name =>
+      profile.displayName.isNotEmpty ? profile.displayName : username;
 }
 
 class AccountService {
@@ -402,18 +403,40 @@ class AccountService {
     return AppProfile.fromSupabase(row);
   }
 
+  /// Emails a new user the same one-time "choose your password" link that
+  /// Forgot Password uses. No password is ever put in the email. Returns false
+  /// when there is no real email (accounts made without one use a made-up
+  /// @clinic.local address) or when the email could not be sent.
+  static Future<bool> sendSetupLink(String email) async {
+    final e = email.trim().toLowerCase();
+    if (e.isEmpty || e.endsWith('@$authEmailDomain')) return false;
+    try {
+      await _db.auth.resetPasswordForEmail(
+        e,
+        redirectTo: kIsWeb ? Uri.base.origin : null,
+      );
+      return true;
+    } catch (err) {
+      debugPrint('SETUP LINK: could not send: $err');
+      return false;
+    }
+  }
+
   static Future<void> setActive(String userId, bool isActive) async {
     await _db
         .from('useraccount')
         .update({'is_active': isActive}).eq('user_id', userId);
   }
 
+  /// Deletes an account only when nothing in the clinic records points to it.
+  /// The database refuses otherwise; the old fallback that deleted just the
+  /// profile row is removed because it could leave a login behind.
   static Future<void> delete(String userId) async {
     try {
       await _db.rpc('admin_delete_user', params: {'p_user_id': userId});
-      return;
-    } catch (_) {}
-    await _db.from('useraccount').delete().eq('user_id', userId);
+    } on PostgrestException catch (e) {
+      throw AuthException(e.message);
+    }
   }
 
   /// Saves the signed-in user's name. The database row is written first and
@@ -603,6 +626,15 @@ class AccountService {
             .from('useraccount')
             .update({'must_change_password': false}).eq('user_id', user.id);
       } catch (_) {}
+    }
+
+    // The user now has their own password, so a setup link still sitting in
+    // their inbox is cancelled. Best effort: a failure here never blocks the
+    // password change itself.
+    try {
+      await _db.rpc('invalidate_my_setup_link');
+    } catch (e) {
+      debugPrint('SETUP LINK: could not cancel old link: $e');
     }
   }
 

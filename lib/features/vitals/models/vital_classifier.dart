@@ -72,9 +72,10 @@ abstract final class VitalClassifier {
 
   // ---------------------------------------------------------------------
   // Age groups (Vital Signs Classification Guide)
-  //   19 and older : adult tables (page 1)
-  //   13 to 18     : teen BP (AAP 2017) + PALS pulse / breathing
-  //   5 to 12      : AAP 2017 screening limits + PALS pulse / breathing
+  //   19 and older : adult BP = 2020 Philippine CPG (Table 1)
+  //   13 to 18     : teen BP = 2020 Philippine CPG (Table 3) + PALS pulse / breathing
+  //   5 to 12      : AAP 2017 screening limits (PH CPG Table 3 is percentile-
+  //                  based on age/sex/height) + PALS pulse / breathing
   //   under 5      : not covered by the guide -> no classification
   //   age unknown  : adult tables
   // ---------------------------------------------------------------------
@@ -94,19 +95,25 @@ abstract final class VitalClassifier {
     return systolic > diastolic;
   }
 
-  // ---- Adult blood pressure (ESC/ESH 2018) ----
+  // ---- Adult blood pressure (2020 Philippine CPG for Hypertension) ----
+  // Source: Ona DID et al. J Clin Hypertens 2021;23:1637-1650 (PSH / PHA),
+  // Table 1 "Blood pressure classification for adult Filipinos":
+  //   Normal       < 120 / < 80
+  //   Borderline   120-139 / 80-89   (shown in the app as "High-Normal")
+  //   Hypertension >= 140 / >= 90   (shown as "High"; same cut-off as WHO)
+  // The highest category reached by EITHER number decides the result.
+  static const int bpHypertensionSystolic = 140;
+  static const int bpHypertensionDiastolic = 90;
+  static const int bpBorderlineSystolic = 120;
+  static const int bpBorderlineDiastolic = 80;
+
+  // Clinic safety additions (NOT part of the 3-category Philippine table):
+  //  - severe flag at >= 180 / >= 110 (urgent-referral level, ESC/ESH Grade 3)
+  //  - "Low" below 90 / 60 (common hypotension screening cut-off)
   static const int bpSevereSystolic = 180;
   static const int bpSevereDiastolic = 110;
-  static const int bpGrade2Systolic = 160;
-  static const int bpGrade2Diastolic = 100;
-  static const int bpGrade1Systolic = 140;
-  static const int bpGrade1Diastolic = 90;
-  static const int bpHighNormalSystolic = 130;
-  static const int bpHighNormalDiastolic = 85;
   static const int bpLowSystolic = 90;
   static const int bpLowDiastolic = 60;
-  static const int bpOptimalSystolic = 120;
-  static const int bpOptimalDiastolic = 80;
 
   /// AAP 2017 screening limits, ages 5 to 12.
   /// [boys systolic, boys diastolic, girls systolic, girls diastolic]
@@ -141,45 +148,39 @@ abstract final class VitalClassifier {
     return _adultBp(sv, dv);
   }
 
+  /// Adults (19+ or age unknown): 2020 Philippine CPG, Table 1.
   static VitalClassification _adultBp(int s, int d) {
     if (s >= bpSevereSystolic || d >= bpSevereDiastolic) {
       return const VitalClassification(
-        label: 'Hypertension Grade 3 (severe)',
+        label: 'Very High (Severe)',
         band: VitalBand.critical,
         alert: kCriticalReferralBanner,
       );
     }
-    if (s >= bpGrade2Systolic || d >= bpGrade2Diastolic) {
+    if (s >= bpHypertensionSystolic || d >= bpHypertensionDiastolic) {
       return const VitalClassification(
-          label: 'Hypertension Grade 2', band: VitalBand.high);
+          label: 'High (Hypertension)', band: VitalBand.high);
     }
-    if (s >= bpGrade1Systolic || d >= bpGrade1Diastolic) {
-      return const VitalClassification(
-          label: 'Hypertension Grade 1', band: VitalBand.high);
-    }
-    if (s >= bpHighNormalSystolic || d >= bpHighNormalDiastolic) {
+    if (s >= bpBorderlineSystolic || d >= bpBorderlineDiastolic) {
       return const VitalClassification(
           label: 'High-Normal', band: VitalBand.watch);
     }
     if (s < bpLowSystolic || d < bpLowDiastolic) {
       return const VitalClassification(label: 'Low', band: VitalBand.low);
     }
-    if (s < bpOptimalSystolic && d < bpOptimalDiastolic) {
-      return const VitalClassification(
-          label: 'Optimal', band: VitalBand.normal);
-    }
     return const VitalClassification(label: 'Normal', band: VitalBand.normal);
   }
 
-  /// Ages 13 to 18 (AAP 2017).
+  /// Ages 13 to 18: 2020 Philippine CPG Table 3 (Filipino children >= 13 y,
+  /// adopted from AAP 2017).
   static VitalClassification _teenBp(int s, int d) {
     if (s >= 140 || d >= 90) {
       return const VitalClassification(
-          label: 'Hypertension Stage 2', band: VitalBand.high);
+          label: 'High (Stage 2)', band: VitalBand.high);
     }
     if (s >= 130 || d >= 80) {
       return const VitalClassification(
-          label: 'Hypertension Stage 1', band: VitalBand.high);
+          label: 'High (Stage 1)', band: VitalBand.high);
     }
     if (s >= 120) {
       return const VitalClassification(
@@ -210,8 +211,7 @@ abstract final class VitalClassifier {
     }
     if (s >= limitS || d >= limitD) {
       return const VitalClassification(
-          label: 'At / Above Screening Limit — Recheck',
-          band: VitalBand.watch);
+          label: 'At / Above Screening Limit — Recheck', band: VitalBand.watch);
     }
     return const VitalClassification(label: 'Normal', band: VitalBand.normal);
   }
@@ -320,8 +320,7 @@ abstract final class VitalClassifier {
         return const VitalClassification(
             label: 'Fast (Tachycardia)', band: VitalBand.watch);
       }
-      return const VitalClassification(
-          label: 'Normal', band: VitalBand.normal);
+      return const VitalClassification(label: 'Normal', band: VitalBand.normal);
     }
     return _fromBand(heartRateBands, v);
   }
@@ -368,8 +367,7 @@ abstract final class VitalClassifier {
         return const VitalClassification(
             label: 'Fast (Tachypnea)', band: VitalBand.watch);
       }
-      return const VitalClassification(
-          label: 'Normal', band: VitalBand.normal);
+      return const VitalClassification(label: 'Normal', band: VitalBand.normal);
     }
     return _fromBand(respRateBands, v);
   }

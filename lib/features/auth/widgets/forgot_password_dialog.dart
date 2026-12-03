@@ -90,7 +90,7 @@ class _ForgotPasswordDialogState extends State<ForgotPasswordDialog> {
         child: _sent
             ? const Text(
                 'A password reset link was sent\n\n'
-                'Open the email and click the link to choose a new password. '
+                'Open the email and click the link to create a new password. '
                 'Can\'t find it? Check your spam folder.',
                 style: TextStyle(fontSize: 13.5, height: 1.4),
               )

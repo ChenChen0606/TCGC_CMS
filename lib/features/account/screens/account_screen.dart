@@ -172,7 +172,12 @@ class _AccountScreenState extends State<AccountScreen> {
         Navigator.pop(ctx);
         _refresh();
 
-        _toast('${created.fullName}\'s account has been registered.');
+        final linkSent = await AccountService.sendSetupLink(newEmail);
+        _toast(linkSent
+            ? '${created.fullName}\'s account has been registered. A link to '
+                'create their own password was sent to $newEmail.'
+            : '${created.fullName}\'s account has been registered. Give them '
+                'the temporary password yourself.');
       } on AuthException catch (e) {
         setDlg(() {
           errMsg = _friendly('Account registration failed.', e);
@@ -635,7 +640,11 @@ class _AccountScreenState extends State<AccountScreen> {
                 TextSpan(
                     text: user.fullName,
                     style: const TextStyle(fontWeight: FontWeight.bold)),
-                const TextSpan(text: "'s account? This cannot be undone."),
+                const TextSpan(
+                    text: "'s account? This cannot be undone. If this "
+                        'account already has clinic records, it cannot be '
+                        'deleted; use the Active switch to deactivate it '
+                        'instead.'),
               ]),
         ),
         actions: [

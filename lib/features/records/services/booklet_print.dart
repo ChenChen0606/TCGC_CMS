@@ -1,5 +1,6 @@
 import 'dart:convert' show HtmlEscape;
 
+import 'package:clinicmanagementsystem/features/vitals/models/vital_classifier.dart';
 import 'package:clinicmanagementsystem/features/patients/models/individual_record_data.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -58,6 +59,7 @@ List<(String, String)> _rows(List<(String, String)> r) => [
       for (final e in r)
         if (e.$2.trim().isNotEmpty) (e.$1, e.$2.trim()),
     ];
+
 /// Short labels used in the SERVICE & FINDING column.
 const Map<String, String> _abbr = {
   // vitals
@@ -160,9 +162,8 @@ String _v(ServiceDraft d, String key, [String sep = ', ']) {
 }
 
 /// Adds a unit unless the value already carries one.
-String _u(String v, String unit) => v.isEmpty
-    ? ''
-    : (RegExp(r'[a-zA-Z%°]').hasMatch(v) ? v : '$v $unit');
+String _u(String v, String unit) =>
+    v.isEmpty ? '' : (RegExp(r'[a-zA-Z%°]').hasMatch(v) ? v : '$v $unit');
 
 String _num(Object? n) {
   if (n == null) return '';
@@ -214,14 +215,11 @@ String _bmi(_Ctx x) {
 String _bmiClass(_Ctx x) => '${x.c.vitals.bmiReading?.category ?? ''}';
 
 String _bpClass(_Ctx x) {
+  // Same rules as VitalClassifier (2020 Philippine CPG), so the printed
+  // booklet never disagrees with the on-screen result.
   final s = x.c.vitals.systolic, d = x.c.vitals.diastolic;
   if (s == null || d == null) return '';
-  if (s > 180 || d > 120) return 'Hypertensive Crisis';
-  if (s >= 140 || d >= 90) return 'Hypertension Stage 2';
-  if (s >= 130 || d >= 80) return 'Hypertension Stage 1';
-  if (s >= 120) return 'Elevated';
-  if (s < 90 || d < 60) return 'Low';
-  return 'Normal';
+  return VitalClassifier.classifyBp(s, d)?.label ?? '';
 }
 
 String _aog(_Ctx x) {
