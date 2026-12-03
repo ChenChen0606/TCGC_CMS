@@ -35,6 +35,13 @@ Future<void> main() async {
     _ => null,
   };
   if (tokenHash != null && otpType != null) {
+    // Whoever is signed in in this browser (for example the clinic head who
+    // just created the account) must NOT be reused. If the link then fails,
+    // nobody is signed in, instead of the wrong person's password being
+    // changed.
+    try {
+      await supabaseClient.auth.signOut(scope: SignOutScope.local);
+    } catch (_) {}
     try {
       await supabaseClient.auth.verifyOTP(
         tokenHash: tokenHash,

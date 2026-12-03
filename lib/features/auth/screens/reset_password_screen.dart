@@ -260,22 +260,58 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
   String _username = '';
   String _role = '';
 
+  // True only once we have confirmed the signed-in person is a NEW account
+  // (never chose their own password). Anyone else is sent away untouched.
+  bool _verified = false;
+
   @override
   void initState() {
     super.initState();
-    _loadWho();
+    // After the first frame: ScaffoldMessenger can't be looked up in initState.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadWho());
   }
 
   Future<void> _loadWho() async {
+    final nav = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     try {
       final user = supabaseClient.auth.currentUser;
-      if (user == null) return;
-      final s = await AccountService.openSession(user);
-      if (!mounted || s == null) return;
+      final s = user == null ? null : await AccountService.openSession(user);
+      if (!mounted) return;
+
+      if (s == null) {
+        // No valid session (link failed or expired).
+        RecoveryState.pending.value = false;
+        RecoveryState.isSetupLink = false;
+        RecoveryState.linkError =
+            'This setup link could not be verified. Ask the clinic head to '
+            'send you a new one.';
+        nav.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          (_) => false,
+        );
+        return;
+      }
+
+      if (!s.mustChangePassword) {
+        // Not a new account (for example the head's own session). Do not
+        // touch this password; just go to that person's dashboard.
+        RecoveryState.pending.value = false;
+        RecoveryState.isSetupLink = false;
+        nav.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => homeScreenFor(s)),
+          (_) => false,
+        );
+        messenger.showSnackBar(const SnackBar(
+            content: Text('That link is only for new accounts.')));
+        return;
+      }
+
       setState(() {
         _name = s.name;
         _username = s.username;
         _role = s.role;
+        _verified = true;
       });
     } catch (_) {}
   }
@@ -316,6 +352,7 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
 
   // ---- actions -----------------------------------------------------------
   Future<void> _save() async {
+    if (!_verified) return;
     if (!_strong) {
       setState(() => _error = 'Please meet all the password rules below.');
       return;
@@ -330,7 +367,6 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
       _error = null;
     });
 
-    final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
 
     try {
@@ -357,9 +393,6 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
         MaterialPageRoute(builder: (_) => homeScreenFor(session)),
         (_) => false,
       );
-      messenger.showSnackBar(const SnackBar(
-        content: Text('Your password is set. Welcome to TCGC Clinic!'),
-      ));
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -380,9 +413,13 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
     );
   }
 
-  // ---- UI ----------------------------------------------------------------
   @override
   Widget build(BuildContext context) {
+    if (!_verified) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(
@@ -531,31 +568,34 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (showHeader) ...[
-            Row(children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: AppColors.primaryContainer,
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                child: const Icon(Icons.verified_user_outlined,
-                    color: AppColors.primaryDark, size: 24),
-              ),
-              const SizedBox(width: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.primaryContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.waving_hand_rounded,
+                  color: AppColors.primaryDark, size: 22),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  _name.isEmpty ? 'Welcome aboard!' : 'Welcome, $_name!',
+                  _name.isEmpty
+                      ? 'Welcome to TCGC Clinic! To sign in to your new '
+                          'account, please create your own password below.'
+                      : 'Welcome to TCGC Clinic, $_name! To sign in to your '
+                          'new account, please create your own password '
+                          'below.',
                   style: const TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textDark),
+                      color: AppColors.primaryDeep,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.45),
                 ),
               ),
             ]),
-            const SizedBox(height: 10),
-          ],
+          ),
+          const SizedBox(height: 18),
           const Text('Create your password',
               style: TextStyle(
                   fontSize: 24,
