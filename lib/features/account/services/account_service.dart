@@ -403,17 +403,20 @@ class AccountService {
     return AppProfile.fromSupabase(row);
   }
 
-  /// Emails a new user the same one-time "choose your password" link that
-  /// Forgot Password uses. No password is ever put in the email. Returns false
-  /// when there is no real email (accounts made without one use a made-up
-  /// @clinic.local address) or when the email could not be sent.
+  /// Emails a new user a one-time "create your password" link. This is NOT
+  /// the Forgot Password email: it uses the Magic Link email template, so it
+  /// can say "Welcome" instead of "Reset your password", and it opens the
+  /// separate account-setup screen. No password is ever put in the email.
+  /// Returns false when there is no real email (accounts made without one use
+  /// a made-up @clinic.local address) or when the email could not be sent.
   static Future<bool> sendSetupLink(String email) async {
     final e = email.trim().toLowerCase();
     if (e.isEmpty || e.endsWith('@$authEmailDomain')) return false;
     try {
-      await _db.auth.resetPasswordForEmail(
-        e,
-        redirectTo: kIsWeb ? Uri.base.origin : null,
+      await _db.auth.signInWithOtp(
+        email: e,
+        shouldCreateUser: false,
+        emailRedirectTo: kIsWeb ? Uri.base.origin : null,
       );
       return true;
     } catch (err) {

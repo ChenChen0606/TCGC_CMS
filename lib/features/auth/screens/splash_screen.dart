@@ -82,14 +82,27 @@ class _SplashScreenState extends State<SplashScreen> {
 
       if (supabaseClient.auth.currentSession != null) {
         RecoveryState.pending.value = false;
-        return go(const ResetPasswordScreen());
+        // A brand-new account gets the welcome / create-password screen.
+        // Only Forgot Password gets the reset screen.
+        final setup = await shouldShowSetupScreen();
+        RecoveryState.isSetupLink = false;
+        if (supabaseClient.auth.currentSession != null) {
+          return go(setup
+              ? const SetupPasswordScreen()
+              : const ResetPasswordScreen());
+        }
       }
 
       // The link did not produce a session. Show an error on the login page.
       RecoveryState.pending.value = false;
-      RecoveryState.linkError =
-          'This reset link could not be verified. Please request a new one.'
-          '${RecoveryState.verifyError != null ? '\n(${RecoveryState.verifyError})' : ''}';
+      final base = RecoveryState.isSetupLink
+          ? 'This setup link could not be verified. Ask the clinic head to '
+              'send you a new one.'
+          : 'This reset link could not be verified. Please request a new one.';
+      RecoveryState.linkError = base +
+          (RecoveryState.verifyError != null
+              ? '\n(${RecoveryState.verifyError})'
+              : '');
     }
 
     // Already signed in (Supabase restores the session after a refresh):

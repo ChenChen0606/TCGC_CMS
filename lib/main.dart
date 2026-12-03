@@ -21,21 +21,31 @@ Future<void> main() async {
 
   await initSupabase();
 
-  // NEW: verify the token_hash link (works in any browser, no PKCE needed).
+  // Verify the token_hash link (works in any browser, no PKCE needed).
+  // "recovery" = Forgot Password. The others are the one-time link a new
+  // account gets so they can create their own password.
   final tokenHash = launchUri.queryParameters['token_hash'];
   final linkType = launchUri.queryParameters['type'];
-  if (tokenHash != null && linkType == 'recovery') {
+  final otpType = switch (linkType) {
+    'recovery' => OtpType.recovery,
+    'magiclink' => OtpType.magiclink,
+    'invite' => OtpType.invite,
+    'signup' => OtpType.signup,
+    'email' => OtpType.email,
+    _ => null,
+  };
+  if (tokenHash != null && otpType != null) {
     try {
       await supabaseClient.auth.verifyOTP(
         tokenHash: tokenHash,
-        type: OtpType.recovery,
+        type: otpType,
       );
-      debugPrint('RECOVERY: token_hash verified OK');
+      debugPrint('LINK: token_hash verified OK ($linkType)');
     } on AuthException catch (e) {
-      debugPrint('RECOVERY: verifyOTP failed: ${e.message}');
+      debugPrint('LINK: verifyOTP failed: ${e.message}');
       RecoveryState.verifyError = e.message;
     } catch (e) {
-      debugPrint('RECOVERY: verifyOTP failed: $e');
+      debugPrint('LINK: verifyOTP failed: $e');
       RecoveryState.verifyError = '$e';
     }
   }
@@ -43,9 +53,7 @@ Future<void> main() async {
   // Old ?code= links (fallback)
   final code = launchUri.queryParameters['code'];
   if (code != null) {
-    for (var i = 0;
-        i < 8 && supabaseClient.auth.currentSession == null;
-        i++) {
+    for (var i = 0; i < 8 && supabaseClient.auth.currentSession == null; i++) {
       await Future.delayed(const Duration(milliseconds: 250));
     }
     if (supabaseClient.auth.currentSession == null) {
