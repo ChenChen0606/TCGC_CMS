@@ -60,6 +60,14 @@ Future<void> main() async {
   // Old ?code= links (fallback)
   final code = launchUri.queryParameters['code'];
   if (code != null) {
+    // A login left over from an old (for example deleted) account must not
+    // stand in for the person this link was made for. Give Supabase a moment
+    // to finish its own sign-in from the link, then drop the leftover login
+    // if the server says it is no longer valid.
+    if (supabaseClient.auth.currentSession != null) {
+      await Future.delayed(const Duration(milliseconds: 600));
+      await RecoveryState.sessionIsValid(); // clears it when it is stale
+    }
     for (var i = 0; i < 8 && supabaseClient.auth.currentSession == null; i++) {
       await Future.delayed(const Duration(milliseconds: 250));
     }

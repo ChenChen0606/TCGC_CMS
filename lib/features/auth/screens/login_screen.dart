@@ -66,6 +66,16 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_recoveryOpen || !mounted) return;
     _recoveryOpen = true;
     RecoveryState.pending.value = false;
+    if (!await RecoveryState.sessionIsValid()) {
+      _recoveryOpen = false;
+      RecoveryState.isSetupLink = false;
+      if (mounted) {
+        setState(() => _error =
+            'This link has expired or is no longer valid. Please request a '
+                'new one.');
+      }
+      return;
+    }
     final setup = await shouldShowSetupScreen();
     RecoveryState.isSetupLink = false;
     if (!mounted) return;

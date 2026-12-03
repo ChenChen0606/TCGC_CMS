@@ -157,7 +157,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                           fontWeight: FontWeight.w900,
                           color: AppColors.textDark)),
                   const SizedBox(height: 6),
-                  const Text('Choose a password you have not used before.',
+                  const Text('Create a password you have not used before.',
                       style:
                           TextStyle(color: AppColors.textSub, fontSize: 13.5)),
                   const SizedBox(height: 22),
@@ -276,7 +276,10 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final user = supabaseClient.auth.currentUser;
-      final s = user == null ? null : await AccountService.openSession(user);
+      // Ask the server first: a leftover login for an account that no longer
+      // exists must never be treated as the new user.
+      final valid = user != null && await RecoveryState.sessionIsValid();
+      final s = valid ? await AccountService.openSession(user) : null;
       if (!mounted) return;
 
       if (s == null) {
@@ -395,10 +398,29 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+      final text = '$e'.toLowerCase();
+      if (text.contains('user_not_found') || text.contains('sub claim')) {
+        // The login in this browser belongs to an account that no longer
+        // exists. Clear it and ask for a fresh link.
+        try {
+          await supabaseClient.auth.signOut(scope: SignOutScope.local);
+        } catch (_) {}
+        RecoveryState.pending.value = false;
+        RecoveryState.isSetupLink = false;
+        RecoveryState.linkError =
+            'This setup link is no longer valid. Ask the clinic head to '
+            'send you a new one.';
+        nav.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          (_) => false,
+        );
+        return;
+      }
       setState(() {
         _saving = false;
-        _error = 'Could not set your password. Please try again. ($e)';
+        _error = 'Could not set your password. Please try again.';
       });
+      debugPrint('SETUP: save failed: $e');
     }
   }
 
