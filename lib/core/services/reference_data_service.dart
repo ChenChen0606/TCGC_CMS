@@ -102,8 +102,7 @@ class ReferenceCatalog {
   static String? _lastError;
   static String? get lastError => _lastError;
 
-  static bool get hasCoreData =>
-      _institutes.isNotEmpty && _programs.isNotEmpty;
+  static bool get hasCoreData => _institutes.isNotEmpty && _programs.isNotEmpty;
   static bool get isLoaded => _loaded;
 
   static List<AcademicPeriodOption> get periodsNewestFirst {
@@ -149,6 +148,56 @@ class ReferenceCatalog {
       if (p.id == id) return p;
     }
     return null;
+  }
+
+  /// Sortable number for a term: 2025-2026 / 2nd Semester -> 20252 .
+  /// Returns 0 when the term is unknown.
+  static int periodRank(String? id) {
+    final p = periodById(id);
+    if (p == null) return 0;
+    final start = int.tryParse(
+            p.acadYear.length >= 4 ? p.acadYear.substring(0, 4) : '') ??
+        0;
+    final sem = p.semester.startsWith('1')
+        ? 1
+        : p.semester.startsWith('2')
+            ? 2
+            : 3;
+    return start * 10 + sem;
+  }
+
+  /// From a person's term records, the one that was in effect at
+  /// [visitPeriodId]: the exact term, else the newest EARLIER one (faculty and
+  /// staff keep the same record for years), else the earliest on file.
+  /// Returns null when [items] is empty.
+  static T? pickInEffect<T>(
+    Iterable<T> items,
+    String? visitPeriodId,
+    String? Function(T) periodOf,
+  ) {
+    final list = items.toList();
+    if (list.isEmpty) return null;
+    final target = (visitPeriodId ?? '').trim();
+    if (target.isNotEmpty) {
+      for (final x in list) {
+        if ((periodOf(x) ?? '').trim() == target) return x;
+      }
+    }
+    final t = periodRank(target);
+    if (t == 0) return null;
+    T? before;
+    T? earliest;
+    for (final x in list) {
+      final k = periodRank(periodOf(x));
+      if (k == 0) continue;
+      if (k <= t && (before == null || k > periodRank(periodOf(before)))) {
+        before = x;
+      }
+      if (earliest == null || k < periodRank(periodOf(earliest))) {
+        earliest = x;
+      }
+    }
+    return before ?? earliest;
   }
 
   static List<InstituteOption> get institutes =>
@@ -275,7 +324,7 @@ class ReferenceCatalog {
     return null;
   }
 
-    static Future<List<Map<String, dynamic>>?> _fetchTable(
+  static Future<List<Map<String, dynamic>>?> _fetchTable(
       String table, List<String> errors) async {
     try {
       final rows = await supabaseClient.from(table).select();

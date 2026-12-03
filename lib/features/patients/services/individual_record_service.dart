@@ -89,17 +89,18 @@ $_enrolmentSelect,
   static TtlCache<List<IndividualRecord>> _rosterCache(String key) =>
       _rosterCaches.putIfAbsent(
         key,
-        () => TtlCache<List<IndividualRecord>>(
-            ttl: const Duration(seconds: 90)),
+        () =>
+            TtlCache<List<IndividualRecord>>(ttl: const Duration(seconds: 90)),
       );
 
-  static String _rosterKey(String category, bool includeInactive,
-          String period, bool excludeStudents) =>
+  static String _rosterKey(String category, bool includeInactive, String period,
+          bool excludeStudents) =>
       '$category|$includeInactive|$period|$excludeStudents';
 
   /// The academic period a roster query is about. Empty means "every period"
   /// when [includeInactive] is true, and "no active period known" otherwise.
-  static String _effectivePeriod(bool includeInactive, String? academicPeriodId) {
+  static String _effectivePeriod(
+      bool includeInactive, String? academicPeriodId) {
     final periodId = academicPeriodId?.trim() ?? '';
     if (!includeInactive && periodId.isEmpty) {
       return ReferenceCatalog.activePeriod?.id ?? '';
@@ -117,8 +118,8 @@ $_enrolmentSelect,
   }) {
     final effective = _effectivePeriod(includeInactive, academicPeriodId);
     if (!includeInactive && effective.isEmpty) return null;
-    final hit = _rosterCaches[_rosterKey(
-            category?.trim() ?? '', includeInactive, effective, excludeStudents)]
+    final hit = _rosterCaches[_rosterKey(category?.trim() ?? '',
+            includeInactive, effective, excludeStudents)]
         ?.peek;
     return hit == null ? null : List<IndividualRecord>.of(hit);
   }
@@ -329,6 +330,57 @@ $_enrolmentSelect,
         .limit(1);
     if (rows.isEmpty) return null;
     return IndividualRecord.fromSupabase(Map<String, dynamic>.from(rows.first));
+  }
+
+  /// The enrolment that was in effect for [periodId].
+  ///
+  /// Faculty and staff do not get a new record every term: their position
+  /// usually stays the same for years. So this takes the exact term when it
+  /// exists, otherwise the NEWEST record from an earlier term (carried
+  /// forward). Only when every record is from a later term does it return the
+  /// earliest one. Returns null when the person has no enrolment at all.
+  static Future<IndividualRecord?> fetchEnrolmentInEffect(
+    String? personUuid,
+    String? periodId,
+  ) async {
+    if (personUuid == null || personUuid.isEmpty) return null;
+
+    final rows = await supabaseClient
+        .from(_enrolments)
+        .select(_rosterSelect)
+        .eq('person_id', personUuid);
+    final all = [
+      for (final r in rows)
+        IndividualRecord.fromSupabase(Map<String, dynamic>.from(r)),
+    ];
+    if (all.isEmpty) return null;
+
+    final target = (periodId ?? '').trim();
+    for (final r in all) {
+      if ((r.academicPeriodId ?? '').trim() == target && target.isNotEmpty) {
+        return r;
+      }
+    }
+
+    final t = ReferenceCatalog.periodRank(target);
+    if (t == 0) return null;
+
+    IndividualRecord? before;
+    IndividualRecord? earliest;
+    for (final r in all) {
+      final k = ReferenceCatalog.periodRank(r.academicPeriodId);
+      if (k == 0) continue;
+      if (k <= t &&
+          (before == null ||
+              k > ReferenceCatalog.periodRank(before.academicPeriodId))) {
+        before = r;
+      }
+      if (earliest == null ||
+          k < ReferenceCatalog.periodRank(earliest.academicPeriodId)) {
+        earliest = r;
+      }
+    }
+    return before ?? earliest;
   }
 
   static Future<IndividualRecord?> fetchByUuid(String personUuid) async {
@@ -847,6 +899,82 @@ $_enrolmentSelect,
       byKey[key] = nextAt.isAfter(prevAt) ? r : prev;
     }
     return byKey.values.toList();
+  }
+
+  /// Gives every Faculty / Staff member who is still on the roster a record
+  /// for [toPeriodId] (the current term), copied from the newest record they
+  /// had before it. Their position / institute / department stay exactly as
+  /// they were, so nothing has to be re-entered each semester.
+  ///
+  /// Safe to run more than once: people who already have a record for that
+  /// term are skipped, nothing existing is changed, and students are never
+  /// touched (their year level moves every year, so they come from the
+  /// import). Returns how many records were added.
+  static Future<int> carryOverEmployees(String toPeriodId) async {
+    final target = toPeriodId.trim();
+    if (target.isEmpty) return 0;
+    await _syncPeriods();
+
+    final all = await fetchAll(includeInactive: true, force: true);
+    final byPerson = <String, List<IndividualRecord>>{};
+    for (final r in all) {
+      if (canonicalCategory(r.category) == 'Student') continue;
+      final uuid = r.uuid ?? '';
+      if (uuid.isEmpty) continue;
+      byPerson.putIfAbsent(uuid, () => []).add(r);
+    }
+
+    final account = _currentAccount();
+    final rows = <Map<String, dynamic>>[];
+    for (final entry in byPerson.entries) {
+      final list = entry.value;
+      if (list.any((r) => (r.academicPeriodId ?? '').trim() == target)) {
+        continue; // already has this term
+      }
+      final base = ReferenceCatalog.pickInEffect<IndividualRecord>(
+          list, target, (r) => r.academicPeriodId);
+      if (base == null) continue;
+      // Only people still on the roster (not archived / left).
+      if (base.status != kRecordStatusActive) continue;
+      // Never copy a record that starts AFTER the target term.
+      if (ReferenceCatalog.periodRank(base.academicPeriodId) >
+          ReferenceCatalog.periodRank(target)) {
+        continue;
+      }
+
+      final c = base.clone()
+        ..academicPeriodId = target
+        ..status = kRecordStatusActive;
+      rows.add({
+        ...c.academicPayload(includeAudit: false),
+        'person_id': entry.key,
+        if (account.isNotEmpty) ...{'created_by': account, 'userid': account},
+      });
+    }
+    if (rows.isEmpty) return 0;
+
+    var added = 0;
+    const chunk = 200;
+    for (var i = 0; i < rows.length; i += chunk) {
+      final part =
+          rows.sublist(i, i + chunk > rows.length ? rows.length : i + chunk);
+      try {
+        await supabaseClient.from(_enrolments).insert(part);
+        added += part.length;
+      } catch (_) {
+        // One bad row must not block the others: retry them one by one.
+        for (final row in part) {
+          try {
+            await supabaseClient.from(_enrolments).insert(row);
+            added++;
+          } catch (e) {
+            debugPrint('carryOverEmployees: skipped ${row['person_id']} — $e');
+          }
+        }
+      }
+    }
+    if (added > 0) DataTracker.bump();
+    return added;
   }
 
   static String statusForTerm(String? academicPeriodId) {

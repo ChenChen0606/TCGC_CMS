@@ -91,13 +91,16 @@ class BmiRecord {
 
     int? age;
 
+    // Age ON the visit date, not today: a saved record must keep the age the
+    // person had when it was made (today's date would raise it every year).
     if (dob != null) {
-      final now = DateTime.now();
-      age = now.year - dob.year;
-      if (now.month < dob.month ||
-          (now.month == dob.month && now.day < dob.day)) {
+      final ref = _parseTs(row['visit_date'] as String?) ?? DateTime.now();
+      age = ref.year - dob.year;
+      if (ref.month < dob.month ||
+          (ref.month == dob.month && ref.day < dob.day)) {
         age--;
       }
+      if (age < 0) age = null;
     }
 
     return BmiRecord(
@@ -475,13 +478,17 @@ class _BmiRecordsScreenState extends State<BmiRecordsScreen>
   }
 
   /// Picks the person's academic record that belongs to the visit's period.
+  /// The term record in effect at the visit: the exact term, else the newest
+  /// earlier one (faculty / staff keep one record for years), else the first.
   static Map<String, dynamic> _academicFor(Object? value, String periodId) {
-    if (value is List && periodId.isNotEmpty) {
-      for (final e in value) {
-        if (e is Map && '${e['academic_period_id']}' == periodId) {
-          return Map<String, dynamic>.from(e);
-        }
-      }
+    if (value is List && value.isNotEmpty) {
+      final maps = [
+        for (final e in value)
+          if (e is Map) Map<String, dynamic>.from(e),
+      ];
+      final hit = ReferenceCatalog.pickInEffect<Map<String, dynamic>>(
+          maps, periodId, (m) => '${m['academic_period_id'] ?? ''}');
+      if (hit != null) return hit;
     }
     return _firstMap(value);
   }

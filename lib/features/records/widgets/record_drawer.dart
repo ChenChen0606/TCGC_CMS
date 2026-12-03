@@ -15,7 +15,11 @@ class RecordDrawer extends StatefulWidget {
     required this.history,
     required this.historyFor,
     required this.onOpenService,
+    this.asOf,
   });
+
+  /// The visit date. Age is worked out on this date so it never changes later.
+  final DateTime? asOf;
 
   final ClinicProfile profile;
 
@@ -209,7 +213,7 @@ class RecordDrawerState extends State<RecordDrawer> {
         _row('Category', v.category),
         _row('Sex', v.sex),
         _row('Birthday', v.birthDate.isEmpty ? '—' : _date(v.birthDate)),
-        _row('Age', _ageOf(v)),
+        _row('Age', _ageOf(v, widget.asOf)),
         _row('Civil status', '—'),
         _row('Contact', v.contact),
         _row('Address', v.address),
@@ -527,14 +531,15 @@ class RecordDrawerState extends State<RecordDrawer> {
     return d == null ? iso : DateFormat('MMMM d, yyyy').format(d);
   }
 
-  static String _ageOf(ClinicProfile v) {
+  static String _ageOf(ClinicProfile v, DateTime? asOf) {
     if (v.birthDate.isEmpty) return '—';
     final b = DateTime.tryParse(v.birthDate);
     if (b == null) return '—';
-    final now = DateTime.now();
+    final now = asOf ?? DateTime.now();
     var years = now.year - b.year;
-    if (now.month < b.month || (now.month == b.month && now.day < b.day))
+    if (now.month < b.month || (now.month == b.month && now.day < b.day)) {
       years--;
+    }
     return years < 0 ? '—' : '$years';
   }
 }

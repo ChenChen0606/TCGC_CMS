@@ -142,8 +142,8 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
   Map<String, List<String>> get _catalog => kProgramCatalog;
 
   final List<IndividualRecord> _records = [];
-  
-   bool _suppressDirectoryRefresh = false;
+
+  bool _suppressDirectoryRefresh = false;
   bool _busy = false;
 
   Future<void> _loadRecords({
@@ -405,7 +405,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
           ? 'Faculty ID'
           : 'Staff ID';
 
-   List<IndividualRecord> get _filtered {
+  List<IndividualRecord> get _filtered {
     var rows = _records;
     if (filter == 'Student' && !_showInactive) {
       final pid = _filterAcademicPeriodId ?? ReferenceCatalog.activePeriod?.id;
@@ -451,7 +451,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
       ? List<String>.of(kFacultyPositions)
       : List<String>.of(kStaffPositions);
 
-    Future<void> _openForm({IndividualRecord? edit}) async {
+  Future<void> _openForm({IndividualRecord? edit}) async {
     if (edit != null && edit.status == kRecordStatusInactive) {
       _showError('This record belongs to a closed term and is view-only.');
       return;
@@ -532,7 +532,6 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
         },
       ),
     );
-    
   }
 
   Future<void> _fillNextId(String category) async {
@@ -1184,7 +1183,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
             child: GestureDetector(
               onTap: () {
                 if (filter == tab) return;
-                                setState(() {
+                setState(() {
                   filter = tab;
                   _page = 0;
                 });
@@ -1364,8 +1363,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
           _addressField(),
         ]);
 
-
-        default:
+      default:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (ReferenceCatalog.lastError != null) _catalogWarning(),
           _sectionHeader(
@@ -1454,6 +1452,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
       ]),
     );
   }
+
   Widget _catalogWarning() {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -1483,6 +1482,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
       ]),
     );
   }
+
   Widget _sectionHeader(IconData icon, String title) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -1607,7 +1607,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
                 : null),
         validator: (v) {
           if (v == null || v.trim().isEmpty) return 'ID is required';
-         
+
           return null;
         },
       ),
@@ -2421,7 +2421,8 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
     if (name != null && name.isNotEmpty) return name;
     return id.length > 8 ? id.substring(0, 8) : id;
   }
-    String _listName(IndividualRecord r) {
+
+  String _listName(IndividualRecord r) {
     final last = r.lastName.trim();
     final rest = [r.firstName.trim(), r.middleName.trim()]
         .where((s) => s.isNotEmpty)
@@ -2431,7 +2432,7 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
   }
 
   Widget _buildTable(List<IndividualRecord> list) {
-        if (_page * _pageSize >= list.length) _page = 0;
+    if (_page * _pageSize >= list.length) _page = 0;
     return Container(
       decoration: BoxDecoration(
         color: kCard,
@@ -2587,30 +2588,34 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
                       ),
                     ),
                   ),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(mainAxisAlignment: MainAxisAlignment.start, children: [
-                
-                IconButton(
-                  tooltip: 'Previous',
-                  onPressed: _page > 0 ? () => setState(() => _page--) : null,
-                  icon: const Icon(Icons.chevron_left_rounded),
-                ),
-                Text(
-                    '${_page * _pageSize + 1}–'
-                    '${((_page + 1) * _pageSize).clamp(0, list.length)} '
-                    'of ${list.length}',
-                    style: const TextStyle(fontSize: 13, color: kTextSub)),
-                IconButton(
-                  tooltip: 'Next',
-                  onPressed: (_page + 1) * _pageSize < list.length
-                      ? () => setState(() => _page++)
-                      : null,
-                  icon: const Icon(Icons.chevron_right_rounded),
-                ),
-                
-              ]),
-            ),
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Row(
+                        mainAxisAlignment: MainAxisAlignment.start,
+                        children: [
+                          IconButton(
+                            tooltip: 'Previous',
+                            onPressed: _page > 0
+                                ? () => setState(() => _page--)
+                                : null,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                          ),
+                          Text(
+                              '${_page * _pageSize + 1}–'
+                              '${((_page + 1) * _pageSize).clamp(0, list.length)} '
+                              'of ${list.length}',
+                              style: const TextStyle(
+                                  fontSize: 13, color: kTextSub)),
+                          IconButton(
+                            tooltip: 'Next',
+                            onPressed: (_page + 1) * _pageSize < list.length
+                                ? () => setState(() => _page++)
+                                : null,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                          ),
+                        ]),
+                  ),
                 ]),
     );
   }
@@ -2708,6 +2713,53 @@ class _IndividualRecordScreenState extends State<IndividualRecordScreen>
           ? kFacultyColor
           : kStaffColor;
 
+  /// Gives faculty / staff who did not change a record for the current term
+  /// (same position as before) so they stay on the roster. Students are not
+  /// included; they come from the import.
+  // Not shown in the UI for now; kept so it can be switched back on.
+  // ignore: unused_element
+  Future<void> _carryOverToCurrentTerm() async {
+    final period = ReferenceCatalog.activePeriod;
+    if (period == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('There is no current school year & semester set.')));
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Carry over to this term?'),
+        content: Text('Every faculty and staff member who has no record for '
+            '${period.label} yet will get one with the SAME position as '
+            'before.\n\nNothing already saved is changed, and older visits '
+            'keep showing the position they had at that time. You can still '
+            'edit anyone afterwards.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Carry over')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final n = await IndividualRecordService.carryOverEmployees(period.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(n == 0
+              ? 'Everyone already has a record for ${period.label}.'
+              : '$n faculty / staff carried over to ${period.label}.')));
+      await _loadRecords();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Could not carry over: $e')));
+    }
+  }
+
   void _openImportDialog() {
     showDialog(
       context: context,
@@ -2748,8 +2800,6 @@ class _AddProgramDialogState extends State<_AddProgramDialog> {
   final TextEditingController _progNameCtrl = TextEditingController();
   String? _error;
   bool _saving = false;
-
-   
 
   @override
   void initState() {

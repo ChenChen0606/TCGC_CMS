@@ -141,7 +141,8 @@ class _ClinicVisitScreenState extends State<ClinicVisitScreen> {
 
   bool _hydrating = false;
   bool _saving = false;
-    /// Shown as a red banner inside the step when the last save failed.
+
+  /// Shown as a red banner inside the step when the last save failed.
   String? _saveError;
 
   /// Visit row already created by a save that failed afterwards. Complete
@@ -160,12 +161,12 @@ class _ClinicVisitScreenState extends State<ClinicVisitScreen> {
   @override
   void initState() {
     super.initState();
-    _syncServerClock();     //???
+    _syncServerClock(); //???
     _loadDirectory();
 
     _academicPeriodId = ReferenceCatalog.currentPeriod?.id;
     ReferenceCatalog.loadQuietly();
-    
+
     if (_isEditing) {
       _seedEditMode();
       VisitService.periodIdOf(widget.editVisitId!).then((id) {
@@ -192,7 +193,7 @@ class _ClinicVisitScreenState extends State<ClinicVisitScreen> {
     DataTracker.listen(_dataListener!);
   }
 
-    void _catalogListener() {
+  void _catalogListener() {
     if (!mounted) return;
     setState(() {
       _academicPeriodId ??= ReferenceCatalog.currentPeriod?.id;
@@ -313,50 +314,55 @@ class _ClinicVisitScreenState extends State<ClinicVisitScreen> {
   }
 
   List<ClinicProfile> get _results {
-  final category = _visitorFilter == 'All' ? null : _visitorFilter;
-  final tokens = _searchTokens(_searchCtrl.text);
+    final category = _visitorFilter == 'All' ? null : _visitorFilter;
+    final tokens = _searchTokens(_searchCtrl.text);
 
-  // Empty box -> keep the old behaviour.
-  if (tokens.isEmpty) {
-    return PatientDirectory.instance.search(_searchCtrl.text,
-        category: category);
+    // Empty box -> keep the old behaviour.
+    if (tokens.isEmpty) {
+      return PatientDirectory.instance
+          .search(_searchCtrl.text, category: category);
+    }
+
+    final out = PatientDirectory.instance.all
+        .where((p) =>
+            (category == null || p.category == category) &&
+            _matchesTokens(p, tokens))
+        .toList();
+    out.sort((a, b) {
+      final c = '${a.lastName}'
+          .toLowerCase()
+          .compareTo('${b.lastName}'.toLowerCase());
+      return c != 0
+          ? c
+          : '${a.firstName}'
+              .toLowerCase()
+              .compareTo('${b.firstName}'.toLowerCase());
+    });
+    return out;
   }
 
-  final out = PatientDirectory.instance.all
-      .where((p) =>
-          (category == null || p.category == category) &&
-          _matchesTokens(p, tokens))
-      .toList();
-  out.sort((a, b) {
-    final c = '${a.lastName}'.toLowerCase().compareTo('${b.lastName}'.toLowerCase());
-    return c != 0
-        ? c
-        : '${a.firstName}'.toLowerCase().compareTo('${b.firstName}'.toLowerCase());
-  });
-  return out;
-}
-
-/// "Santos, Maria D." / "Maria D Santos" / "D. Santos Maria" -> [santos, maria, d]
-List<String> _searchTokens(String raw) => raw
-    .toLowerCase()
-    .replaceAll(RegExp(r'[,.;]'), ' ')
-    .split(RegExp(r'\s+'))
-    .where((t) => t.isNotEmpty)
-    .toList();
-
-/// Every typed word must match somewhere in the person, in ANY order.
-/// A 1-letter word (middle initial) must match the START of a name word.
-bool _matchesTokens(ClinicProfile p, List<String> tokens) {
-  final words = '${p.firstName} ${p.middleName} ${p.lastName} ${p.suffix} ${p.id}'
+  /// "Santos, Maria D." / "Maria D Santos" / "D. Santos Maria" -> [santos, maria, d]
+  List<String> _searchTokens(String raw) => raw
       .toLowerCase()
-      .replaceAll(RegExp(r'[,.]'), ' ')
+      .replaceAll(RegExp(r'[,.;]'), ' ')
       .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty)
+      .where((t) => t.isNotEmpty)
       .toList();
-  final joined = words.join(' ');
-  return tokens.every((t) =>
-      t.length == 1 ? words.any((w) => w.startsWith(t)) : joined.contains(t));
-}
+
+  /// Every typed word must match somewhere in the person, in ANY order.
+  /// A 1-letter word (middle initial) must match the START of a name word.
+  bool _matchesTokens(ClinicProfile p, List<String> tokens) {
+    final words =
+        '${p.firstName} ${p.middleName} ${p.lastName} ${p.suffix} ${p.id}'
+            .toLowerCase()
+            .replaceAll(RegExp(r'[,.]'), ' ')
+            .split(RegExp(r'\s+'))
+            .where((w) => w.isNotEmpty)
+            .toList();
+    final joined = words.join(' ');
+    return tokens.every((t) =>
+        t.length == 1 ? words.any((w) => w.startsWith(t)) : joined.contains(t));
+  }
 
   List<ClinicPurpose> get _selectedPurposes {
     final out = <ClinicPurpose>[];
@@ -425,6 +431,7 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
     }
     return 'Complete the previous step first.';
   }
+
   Future<void> _selectVisitor(ClinicProfile p) async {
     final changed = _visitor?.id != p.id;
     if (changed) await _syncServerClock();
@@ -544,6 +551,7 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
       category: v.category,
       affiliation: v.affiliationLabel,
       complaint: complaint,
+      reason: _reasonForVisitCtrl.text.trim(),
       timeIn: VisitTimes.stamp(previewIn),
       timeOut: VisitTimes.stamp(previewOut),
       stay: VisitTimes.stayBetween(previewIn, previewOut),
@@ -564,8 +572,8 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
         _fail(_saveErrorText(e, action: 'update the visit'));
         return;
       }
-      final ok = await _saveStepThreeToServer(widget.editVisitId!,
-          editing: true);
+      final ok =
+          await _saveStepThreeToServer(widget.editVisitId!, editing: true);
       if (!ok) return; // stay on this step; the error banner is showing
       if (!mounted) return;
       _toast('Visit updated by $_currentUserName.', kPrimary);
@@ -673,13 +681,37 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
     required String category,
     required String affiliation,
     required String complaint,
-   // required String visitDate,  //??
+    required String reason,
     required String timeIn,
     required String timeOut,
     String? stay,
     required bool needsProcedure,
     bool editing = false,
   }) {
+    // Only what the worker needs to double-check; empty values are left out.
+    final rows = <Widget>[
+      VisitReviewRow("Visitor", name),
+      VisitReviewRow("School ID", id),
+      VisitReviewRow("Role", category),
+      if (affiliation.trim().isNotEmpty)
+        VisitReviewRow("Affiliation", affiliation),
+      const SizedBox(height: 6),
+      const Divider(color: kBorder, height: 1),
+      const SizedBox(height: 6),
+      VisitReviewRow("Reason", reason),
+      if (complaint.trim().isNotEmpty) VisitReviewRow("Services", complaint),
+      if (needsProcedure) VisitReviewRow("Procedure", "Required"),
+      const SizedBox(height: 6),
+      const Divider(color: kBorder, height: 1),
+      const SizedBox(height: 6),
+      VisitReviewRow("Time in", timeIn),
+      if (!editing) ...[
+        VisitReviewRow("Time out", timeOut),
+        if (stay != null) VisitReviewRow("Stay length", stay),
+      ],
+      VisitReviewRow(editing ? "Updated by" : "Recorded by", _currentUserName),
+    ];
+
     return showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
@@ -692,25 +724,12 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
         ]),
         content: SizedBox(
           width: 380,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              VisitReviewRow("Visitor", name),
-              VisitReviewRow("School ID", id),
-              VisitReviewRow("Role", category),
-              VisitReviewRow("Affiliation", affiliation),
-              VisitReviewRow("Service", complaint),
-          //    VisitReviewRow("Date", visitDate),
-              VisitReviewRow("Time in", timeIn),
-              if (!editing) ...[
-                VisitReviewRow("Time out", timeOut),
-                if (stay != null) VisitReviewRow("Stay length", stay),
-              ],
-              const SizedBox(height: 4),
-              VisitReviewRow(
-                  editing ? "Updated by" : "Recorded by", _currentUserName),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: rows,
+            ),
           ),
         ),
         actions: [
@@ -1100,7 +1119,7 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
           const SizedBox(height: 10),
           _searchField(),
           const SizedBox(height: 10),
-         /* _cardBody(
+          /* _cardBody(
             child: results.isEmpty
                 ? _noVisitorFound()
                 : Column(
@@ -1870,7 +1889,6 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
                 ),
               ),
               const SizedBox(width: 6),
-             
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
@@ -1911,10 +1929,8 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
     );
   }
 
-  
-
- // String _labelOf(String serviceId) =>
-    //  ClinicPurposes.byId(serviceId)?.label ?? serviceId;
+  // String _labelOf(String serviceId) =>
+  //  ClinicPurposes.byId(serviceId)?.label ?? serviceId;
 
   Widget _assistBanner() {
     return _tealBanner(
@@ -2024,7 +2040,7 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
 
   Widget _visitInformationCard() {
     final v = _visitor;
-   // final now = DateTime.now();
+    // final now = DateTime.now();
     final count = _selectedServiceIds.length;
 
     return _panel(
@@ -2041,7 +2057,7 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
           ],
           _timeRow(),
           const SizedBox(height: 12),
-           _periodPicker(),
+          _periodPicker(),
           const SizedBox(height: 12),
           const Divider(color: kBorder, height: 1),
           const SizedBox(height: 12),
@@ -2102,7 +2118,8 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
       ),
     );
   }
-    Widget _periodPicker() {
+
+  Widget _periodPicker() {
     final periods = ReferenceCatalog.periodsNewestFirst;
     final currentId = ReferenceCatalog.currentPeriod?.id;
     final safe = periods.any((p) => p.id == _academicPeriodId)
@@ -2156,6 +2173,7 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
       ],
     );
   }
+
   Widget _timeRow() {
     final inAt = _checkedInAt ?? _serverNow();
     final outAt = _timeOutAt ?? _serverNow();
@@ -2301,7 +2319,6 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
       setState(() => _timeOutAt = picked);
     }
   }
- 
 
   Widget _selectedServiceRow(String id) {
     final label = _serviceLabel(id);
@@ -2455,22 +2472,15 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
                     VisitReviewLine.pair('Name', _lastFirst(v)),
                     VisitReviewLine.pair('School ID', v.id),
                     VisitReviewLine.pair('Role', v.category),
-                    VisitReviewLine.pair('Affiliation', v.affiliationLabel),
-                    VisitReviewLine.pair('Contact', _orDash(v.contact)),
+                    if (v.affiliationLabel.trim().isNotEmpty)
+                      VisitReviewLine.pair('Affiliation', v.affiliationLabel),
                   ]),
                   const SizedBox(height: 14),
-                  VisitReviewCard(title: 'Service', lines: [
+                  VisitReviewCard(title: 'Visit', lines: [
                     VisitReviewLine.pair(
-                        'Services ticked', '${_selectedServiceIds.length}'),
-                    for (final id in _selectedServiceIds)
-                      VisitReviewLine.plain(_serviceLabel(id)),
-                    VisitReviewLine.pair('Procedure required',
-                        _requiresProcedure ? 'Yes' : 'No'),
-                  ]),
-                  const SizedBox(height: 14),
-                  _serviceDetailGroups(),
-                  const SizedBox(height: 14),
-                   VisitReviewCard(title: 'Record', lines: [
+                        'Reason for visit', _reasonForVisitCtrl.text.trim()),
+                    if (_requiresProcedure)
+                      VisitReviewLine.pair('Procedure', 'Required'),
                     VisitReviewLine.pair(
                         'Time in',
                         _checkedInAt == null
@@ -2480,10 +2490,12 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
                       VisitReviewLine.pair(
                           'Time out',
                           _timeOutAt == null
-                              ? 'Server time on completion'
+                              ? 'Set when you complete'
                               : VisitTimes.stamp(_timeOutAt!)),
                     VisitReviewLine.pair('Recorded by', _currentUserName),
                   ]),
+                  const SizedBox(height: 14),
+                  _serviceDetailGroups(),
                   if (_patientUuid == null) ...[
                     const SizedBox(height: 14),
                     _noteBanner(
@@ -2604,30 +2616,30 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
     );
   }
 
-      /// Saves the service details of the visit. Returns true only when every
-      /// part was written (or when there is nothing to store). On failure it
-      /// shows the error in the page and returns false.
-      Future<bool> _saveStepThreeToServer(String visitId,
-          {bool editing = false}) async {
-        final controller = _details;
-        if (controller == null || controller.drafts.isEmpty) return true;
-        try {
-          await VisitDetailsService.saveAll(
-            visitId: visitId,
-            controller: controller,
-            userName: _currentUserName,
-          );
-          return true;
-        } catch (e) {
-          debugPrint('clinic visit: step 3 save failed: $e');
-          if (!mounted) return false;
-          _fail(_saveErrorText(e,
-              action: editing
-                  ? 'update the service details'
-                  : 'save the service details'));
-          return false;
-        }
-      }
+  /// Saves the service details of the visit. Returns true only when every
+  /// part was written (or when there is nothing to store). On failure it
+  /// shows the error in the page and returns false.
+  Future<bool> _saveStepThreeToServer(String visitId,
+      {bool editing = false}) async {
+    final controller = _details;
+    if (controller == null || controller.drafts.isEmpty) return true;
+    try {
+      await VisitDetailsService.saveAll(
+        visitId: visitId,
+        controller: controller,
+        userName: _currentUserName,
+      );
+      return true;
+    } catch (e) {
+      debugPrint('clinic visit: step 3 save failed: $e');
+      if (!mounted) return false;
+      _fail(_saveErrorText(e,
+          action: editing
+              ? 'update the service details'
+              : 'save the service details'));
+      return false;
+    }
+  }
 
   void _saveStepThree() {
     final controller = _detailsFor();
@@ -3235,16 +3247,18 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
       onChanged: onChanged,
     );
   }
-/// "LAST, First Middle Suffix" (comma only after the last name)
-    String _lastFirst(ClinicProfile p) {
-      final given = [p.firstName, p.middleName, p.suffix]
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .join(' ');
-      final last = p.lastName.trim();
-      if (last.isEmpty) return given;
-      return given.isEmpty ? last : '$last, $given';
-    }
+
+  /// "LAST, First Middle Suffix" (comma only after the last name)
+  String _lastFirst(ClinicProfile p) {
+    final given = [p.firstName, p.middleName, p.suffix]
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .join(' ');
+    final last = p.lastName.trim();
+    if (last.isEmpty) return given;
+    return given.isEmpty ? last : '$last, $given';
+  }
+
   String _orDash(String? value) {
     final t = (value ?? '').trim();
     return t.isEmpty ? '—' : t;
@@ -3259,17 +3273,17 @@ bool _matchesTokens(ClinicProfile p, List<String> tokens) {
   }
 
   void _toast(String message, Color color, {int seconds = 1}) {
-  if (!mounted) return;
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: color,
-        behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: seconds),
-        margin: const EdgeInsets.fromLTRB(24, 0, 24, 52),
-      ),
-    );
-}
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: color,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: seconds),
+          margin: const EdgeInsets.fromLTRB(24, 0, 24, 52),
+        ),
+      );
+  }
 }

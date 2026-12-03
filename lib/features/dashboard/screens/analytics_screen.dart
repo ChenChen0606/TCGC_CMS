@@ -1,7 +1,12 @@
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:clinicmanagementsystem/core/config/supabase_config.dart';
 import 'package:clinicmanagementsystem/core/services/data_tracker.dart';
+import 'package:clinicmanagementsystem/core/services/reference_data_service.dart';
+import 'package:clinicmanagementsystem/features/patients/models/individual_record_data.dart';
+import 'package:clinicmanagementsystem/features/patients/services/individual_record_service.dart';
+import 'package:clinicmanagementsystem/features/visits/widgets/visit_review_card.dart';
 import 'package:clinicmanagementsystem/features/inventory/services/medicine_service.dart';
 import 'package:clinicmanagementsystem/features/account/services/account_service.dart';
 import 'package:clinicmanagementsystem/features/visits/models/visit_details.dart';
@@ -29,6 +34,10 @@ class _ReportVisit {
   final String visitTime;
   final String timeOut;
   final String reason;
+  final String recordedBy;
+
+  /// The academic period (term) this visit belongs to.
+  final String periodId;
   final String instituteCode;
   final String programCode;
   final List<String> services;
@@ -48,6 +57,8 @@ class _ReportVisit {
     this.visitTime = '',
     this.timeOut = '',
     this.reason = '',
+    this.recordedBy = '',
+    this.periodId = '',
     this.instituteCode = '',
     this.programCode = '',
     this.services = const [],
@@ -221,7 +232,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       if (mounted) setState(() => _medicines = meds);
     } catch (_) {}
   }
-  
+
   Future<void> _loadVisits() async {
     setState(() {
       _loadingVisits = true;
@@ -270,7 +281,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       } catch (_) {}
 
       // Time in / time out come from the same source the Records Booklet uses.
-      final times = <String, ({String tin, String tout})>{};
+      final times = <String, ({String tin, String tout, String by})>{};
       try {
         final recs = await VisitService.fetchAllBookletRecords();
         for (final r in recs) {
@@ -279,6 +290,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           times[id] = (
             tin: (r['time'] ?? '').trim(),
             tout: (r['timeOut'] ?? '').trim(),
+            by: (r['createdBy'] ?? '').trim(),
           );
         }
       } catch (_) {}
@@ -295,6 +307,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           individual_records!left(
             fn, mn, ln, suffix, person_type,
             individual_academic_records!left(
+              academic_period_id,
               status,
               institutes!left(code),
               program!left(code)
@@ -314,11 +327,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
         final person = _asMap(row['individual_records']);
 
         final acadList = _asList(person['individual_academic_records']);
-        Map<String, dynamic> acad = const {};
-        for (final a in acadList) {
-          if ('${a['status']}'.trim() == 'Active') {
-            acad = a;
-            break;
+        final visitPeriodId = '${row['academic_period_id'] ?? ''}'.trim();
+
+        // The term record in effect AT THE VISIT (exact term, else the newest
+        // earlier one) - the same rule the Records Booklet uses - so editing
+        // a person later never rewrites what older visits show.
+        Map<String, dynamic> acad =
+            ReferenceCatalog.pickInEffect<Map<String, dynamic>>(
+                  acadList,
+                  visitPeriodId,
+                  (m) => '${m['academic_period_id'] ?? ''}',
+                ) ??
+                const {};
+        if (acad.isEmpty) {
+          for (final a in acadList) {
+            if ('${a['status']}'.trim() == 'Active') {
+              acad = a;
+              break;
+            }
           }
         }
         if (acad.isEmpty && acadList.isNotEmpty) acad = acadList.first;
@@ -343,16 +369,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
           }
         }
 
-       final given = [
+        final given = [
           '${person['fn'] ?? ''}'.trim(),
           '${person['mn'] ?? ''}'.trim(),
           '${person['suffix'] ?? ''}'.trim(),
         ].where((e) => e.isNotEmpty).join(' ');
         final last = '${person['ln'] ?? ''}'.trim();
-        final name = last.isEmpty
-            ? given
-            : (given.isEmpty ? last : '$last, $given');
-            
+        final name =
+            last.isEmpty ? given : (given.isEmpty ? last : '$last, $given');
+
         final visitId = '${row['visit_id'] ?? ''}';
         final t = times[visitId.trim()];
         final rawTime = '${row['visit_time'] ?? ''}'.trim();
@@ -366,6 +391,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
           visitTime: (t != null && t.tin.isNotEmpty) ? t.tin : rawTime,
           timeOut: (t != null && t.tout != '-') ? t.tout : '',
           reason: '${row['reason_for_visit'] ?? ''}'.trim(),
+          recordedBy: t?.by ?? '',
+          periodId: visitPeriodId,
           instituteCode: '${institute['code'] ?? ''}'.trim(),
           programCode: '${program['code'] ?? ''}'.trim(),
           services: services,
@@ -510,8 +537,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   /// Does any visit exist for this year (and semester)?
-  bool _hasRecords(String year, [String sem = 'All']) => _visits.any((v) =>
-      v.periods
+  bool _hasRecords(String year, [String sem = 'All']) =>
+      _visits.any((v) => v.periods
           .any((p) => p.year == year && (sem == 'All' || p.semester == sem)));
 
   /// Message shown when the chosen academic year / semester has no visits.
@@ -581,10 +608,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
   static bool _isVitalName(String n) => _norm(n).contains('vital');
 
   Set<String> _vitalsTaken(ServiceDraft d, VisitVitals v) {
-    final picked = d
-        .chosen(kVitalsSelectedKey)
-        .where((e) => e != kSelectAllLabel)
-        .toSet();
+    final picked =
+        d.chosen(kVitalsSelectedKey).where((e) => e != kSelectAllLabel).toSet();
     if (picked.isNotEmpty) return picked;
     return {
       if (v.systolic != null && v.diastolic != null) 'Blood Pressure',
@@ -730,29 +755,29 @@ class _ReportsScreenState extends State<ReportsScreen> {
   List<_ReportVisit> _visitsInRange() => _visits.where(_inPeriod).toList();
 
   Map<String, double> get _currentViewData {
-  final list = _visitsInRange();
+    final list = _visitsInRange();
 
-  // Each person counts once per day (AM + PM visit = 1 person).
-  double people(String type) {
-    final seen = <String>{};
-    for (final v in list) {
-      if (v.personType != type) continue;
-      final d = v.visitDate;
-      final day = d == null ? '' : '${d.year}-${d.month}-${d.day}';
-      final who =
-          v.personId.trim().isNotEmpty ? v.personId.trim() : v.displayName;
-      seen.add('$who|$day');
+    // Each person counts once per day (AM + PM visit = 1 person).
+    double people(String type) {
+      final seen = <String>{};
+      for (final v in list) {
+        if (v.personType != type) continue;
+        final d = v.visitDate;
+        final day = d == null ? '' : '${d.year}-${d.month}-${d.day}';
+        final who =
+            v.personId.trim().isNotEmpty ? v.personId.trim() : v.displayName;
+        seen.add('$who|$day');
+      }
+      return seen.length.toDouble();
     }
-    return seen.length.toDouble();
-  }
 
-  return {
-    'Students': people('Student'),
-    'Faculty': people('Faculty'),
-    'Staff': people('Staff'),
-    'Total': list.length.toDouble(), // every visit
-  };
-}
+    return {
+      'Students': people('Student'),
+      'Faculty': people('Faculty'),
+      'Staff': people('Staff'),
+      'Total': list.length.toDouble(), // every visit
+    };
+  }
 
   List<MapEntry<String, int>> _topReasons({int limit = 5}) {
     final counts = <String, int>{};
@@ -1110,8 +1135,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               value: _selectedSemester,
               options: ['All', ..._availableSemesters],
               allLabel: 'All Semesters',
-              labelOf: (o) =>
-                  _hasRecords(_selectedAcadYear, o) ? o : '$o',
+              labelOf: (o) => _hasRecords(_selectedAcadYear, o) ? o : '$o',
               onChanged: (v) => setState(() {
                 _selectedSemester = v;
                 _page = 0;
@@ -2000,9 +2024,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         Text('Page ${page + 1} of $pageCount',
             style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: kTextDark)),
+                fontSize: 12.5, fontWeight: FontWeight.w600, color: kTextDark)),
         IconButton(
           tooltip: 'Next page',
           visualDensity: VisualDensity.compact,
@@ -2018,6 +2040,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   /// Opens the whole visit day (reason + every service with all its answers).
   /// An AM + PM pair opens together, one section per session.
   Future<void> _openGroup(List<_ReportVisit> g) async {
+    final termsFuture = _termsFor(g);
     final missing = [
       for (final v in g)
         if (v.visitId.isNotEmpty &&
@@ -2029,504 +2052,260 @@ class _ReportsScreenState extends State<ReportsScreen> {
       _detailsRequested.addAll(missing);
       await _loadDetails(missing);
     }
+    final terms = await termsFuture;
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => _visitDialog(ctx, g),
+      builder: (ctx) => _visitDialog(ctx, g, terms),
     );
   }
 
-  int _cardCount(_ReportVisit v) {
-    final c = _details[v.visitId];
-    if (c != null && c.drafts.isNotEmpty) return c.drafts.length;
-    return _detailsDone.contains(v.visitId) || c != null
-        ? v.services.length
-        : 0;
+  /// The person's details at the term of each visit (visitId -> record).
+  /// Same rule as the Records Booklet: exact term, else the newest earlier one.
+  Future<Map<String, IndividualRecord?>> _termsFor(List<_ReportVisit> g) async {
+    final out = <String, IndividualRecord?>{};
+    final cache = <String, IndividualRecord?>{};
+    for (final v in g) {
+      final key = '${v.personId}|${v.periodId}';
+      if (!cache.containsKey(key)) {
+        try {
+          cache[key] = v.personId.trim().isEmpty
+              ? null
+              : await IndividualRecordService.fetchEnrolmentInEffect(
+                  v.personId.trim(), v.periodId);
+        } catch (_) {
+          cache[key] = null;
+        }
+      }
+      out[v.visitId] = cache[key];
+    }
+    return out;
   }
 
-  Widget _sessionBanner(_ReportVisit v) {
-    final am = _isMorning(v);
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: kTeal.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kTeal.withValues(alpha: 0.35)),
-      ),
-      child: Row(children: [
-        Icon(am ? Icons.wb_sunny_outlined : Icons.nights_stay_outlined,
-            size: 17, color: kTeal),
-        const SizedBox(width: 8),
-        Text('${_sessionLabel(v)} visit  ·  ${_sessionTimes(v)}',
-            style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w800,
-                color: AppColors.primaryDark)),
-      ]),
-    );
-  }
-
-  Widget _reasonBox(_ReportVisit v) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: kTeal.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: kTeal.withValues(alpha: 0.20)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.chat_bubble_outline_rounded, size: 18, color: kTeal),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('REASON FOR VISIT',
-                    style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.7,
-                        color: kTeal)),
-                const SizedBox(height: 3),
-                Text(
-                  v.reason.isEmpty ? 'No reason recorded' : v.reason,
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: v.reason.isEmpty ? kTextMuted : kTextDark),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Reason + services of ONE visit (one session) inside the dialog.
-  List<Widget> _visitSection(_ReportVisit v, {required bool multi}) {
+  Widget _sessionBlock(_ReportVisit v,
+      {required bool multi, required bool first}) {
     final controller = _details[v.visitId];
     final loading = controller == null && !_detailsDone.contains(v.visitId);
 
     final cards = <Widget>[];
     if (controller != null && controller.drafts.isNotEmpty) {
       for (final d in controller.drafts) {
-        cards.add(_dialogServiceCard(
+        cards.add(VisitServiceCard(
           title: d.serviceId == 'vital_signs'
               ? _vitalLabel(d, controller.vitals)
               : d.label,
           status: d.status.label,
-          sections: serviceSummary(
-            d,
-            controller.vitals,
-            canSeeRestricted: AccountService.canSeeRestrictedCounselling,
-          ),
+          sections: [
+            for (final sec in serviceSummary(
+              d,
+              controller.vitals,
+              canSeeRestricted: AccountService.canSeeRestrictedCounselling,
+            ))
+              DetailSection(sec.title,
+                  [for (final r in sec.rows) DetailRow(r.label, r.value)]),
+          ],
         ));
       }
     } else if (!loading) {
       // Details could not be read: still list every service by name.
       for (final n in v.services) {
-        cards.add(_dialogServiceCard(title: n, status: '', sections: const []));
+        cards.add(VisitServiceCard(title: n, status: '', sections: const []));
       }
     }
 
-    return [
-      if (multi) _sessionBanner(v),
-      _reasonBox(v),
-      const SizedBox(height: 18),
-      Row(children: [
-        const Text('SERVICES',
-            style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.8,
-                color: kTextMuted)),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          decoration: BoxDecoration(
-            color: kTeal.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(10),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (multi)
+          VisitSessionBanner(
+            morning: _isMorning(v),
+            label: _sessionLabel(v),
+            times: _sessionTimes(v),
+            topGap: first ? 0 : 12,
           ),
-          child: Text('${cards.length}',
-              style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: kTeal)),
+        VisitSectionHeader('Services & Records',
+            icon: Icons.fact_check_outlined,
+            count: loading ? null : cards.length),
+        if (loading)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text('Loading service details...',
+                style: TextStyle(fontSize: 12.5, color: kTextMuted)),
+          )
+        else if (cards.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text('No services on this visit.',
+                style: TextStyle(fontSize: 12.5, color: kTextMuted)),
+          )
+        else
+          ...cards,
+        VisitInfoCard(
+          title: 'Record Information',
+          icon: Icons.history_rounded,
+          rows: [
+            DetailRow(
+                'Date', v.visitDate == null ? '' : _fmtDate(v.visitDate!)),
+            DetailRow('Time in', _fmtTime(v.visitTime)),
+            DetailRow('Time out', _fmtTime(v.timeOut)),
+            DetailRow('Recorded by', v.recordedBy.isEmpty ? '-' : v.recordedBy),
+            DetailRow('Complaint', v.reason),
+          ],
         ),
-      ]),
-      const SizedBox(height: 10),
-      if (loading)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Text('Loading service details...',
-              style: TextStyle(fontSize: 12.5, color: kTextMuted)),
-        )
-      else if (cards.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Text('No services on this visit.',
-              style: TextStyle(fontSize: 12.5, color: kTextMuted)),
-        )
-      else
-        ...cards,
-    ];
+      ],
+    );
   }
 
-  Widget _visitDialog(BuildContext ctx, List<_ReportVisit> g) {
+  ({String label, Color color}) _visitStatus(List<_ReportVisit> g) {
+    final drafts = [
+      for (final x in g)
+        ...(_details[x.visitId]?.drafts ?? const <ServiceDraft>[])
+    ];
+    if (drafts.isEmpty) return (label: 'Not Recorded', color: kTextMuted);
+    final done =
+        drafts.where((d) => d.status == ServiceDraftStatus.completed).length;
+    final started =
+        drafts.where((d) => d.status == ServiceDraftStatus.inProgress).length;
+    if (done == drafts.length) {
+      return (label: 'Completed', color: AppColors.success);
+    }
+    if (done > 0) return (label: 'Partly Complete', color: AppColors.warning);
+    if (started > 0) return (label: 'In Progress', color: AppColors.warning);
+    return (label: 'Not Started', color: kTextMuted);
+  }
+
+  Widget _visitDialog(BuildContext ctx, List<_ReportVisit> g,
+      Map<String, IndividualRecord?> terms) {
     final v = g.first;
-    final initial =
-        v.displayName.isEmpty ? '?' : v.displayName[0].toUpperCase();
-    final multi = g.length > 1;
-    final serviceCount = g.fold<int>(0, (s, x) => s + _cardCount(x));
+    final rec = terms[v.visitId];
+    final category = (rec != null && rec.category.isNotEmpty)
+        ? rec.category
+        : canonicalCategory(v.personType);
+    final isStudent = category == 'Student';
+    final isFaculty = category == 'Faculty';
+    final accent = isStudent
+        ? AppColors.student
+        : (isFaculty ? AppColors.faculty : AppColors.staff);
 
-    final date = v.visitDate == null ? '' : _fmtDate(v.visitDate!);
-    final time = g
-        .where((x) => x.visitTime.isNotEmpty)
-        .map(_sessionTimes)
-        .join('  |  ');
+    final vp = v.periods.isNotEmpty ? v.periods.first : null;
+    String firstFilled(List<String?> xs) {
+      for (final x in xs) {
+        if (x != null && x.trim().isNotEmpty) return x.trim();
+      }
+      return '';
+    }
 
-    return Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 780, maxHeight: 700),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // ── Header ──
-            Container(
-              padding: const EdgeInsets.fromLTRB(22, 18, 10, 18),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [kTeal, AppColors.primaryDark],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.18),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Text(initial,
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800)),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(v.displayName,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            if (v.personId.isNotEmpty)
-                              _headerPill(v.personId, Icons.badge_outlined),
-                            if (v.personType.isNotEmpty)
-                              _headerPill(
-                                  v.personType, Icons.person_outline_rounded),
-                            if (v.affiliation.isNotEmpty)
-                              _headerPill(
-                                  v.affiliation, Icons.apartment_rounded),
-                          ],
-                        ),
-                        if (date.isNotEmpty || time.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          Row(children: [
-                            const Icon(Icons.calendar_today_outlined,
-                                size: 13, color: Colors.white70),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                [date, time]
-                                    .where((e) => e.isNotEmpty)
-                                    .join('  ·  '),
-                                style: const TextStyle(
-                                    color: Colors.white70, fontSize: 12.5),
-                              ),
-                            ),
-                          ]),
-                        ],
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Close',
-                    icon: const Icon(Icons.close_rounded, color: Colors.white),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
-                ],
-              ),
-            ),
+    final ay = firstFilled([vp?.year, rec?.academicYear]);
+    final sem = firstFilled([vp?.semester, rec?.semester]);
 
-            // ── Body (scrolls when there are many details) ──
-            Flexible(
-              child: _ScrollBox(
-                builder: (sc) => Scrollbar(
-                  controller: sc,
-                  thumbVisibility: true,
-                  child: SingleChildScrollView(
-                    controller: sc,
-                    padding: const EdgeInsets.fromLTRB(22, 18, 22, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final (i, x) in g.indexed) ...[
-                          if (i > 0) const SizedBox(height: 22),
-                          ..._visitSection(x, multi: multi),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+    final usingTerm = rec != null;
+    final laterThanVisit = rec != null &&
+        ReferenceCatalog.periodRank(rec.academicPeriodId) >
+            ReferenceCatalog.periodRank(v.periodId);
 
-            // ── Footer ──
-            Container(
-              padding: const EdgeInsets.fromLTRB(22, 10, 22, 14),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: kBorder)),
-              ),
-              child: Row(
-                children: [
-                  Text(
-                      '$serviceCount service${serviceCount == 1 ? "" : "s"}'
-                      '${multi ? ' · ${g.length} sessions' : ' on this visit'}',
-                      style: const TextStyle(fontSize: 12, color: kTextMuted)),
-                  const Spacer(),
-                  ElevatedButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: kTeal,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 22, vertical: 12),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                    ),
-                    child: const Text('Close',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    // Age on the day of the visit, never today.
+    String ageAtVisit() {
+      final b = rec?.birthDate;
+      final d = v.visitDate;
+      if (b == null) return '';
+      final now = d ?? DateTime.now();
+      var years = now.year - b.year;
+      if (now.month < b.month || (now.month == b.month && now.day < b.day)) {
+        years--;
+      }
+      return years < 0 ? '' : '$years';
+    }
 
-  Widget _headerPill(String text, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 13, color: Colors.white),
-        const SizedBox(width: 5),
-        Text(text,
-            style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: Colors.white)),
-      ]),
-    );
-  }
+    final personalRows = rec != null
+        ? <DetailRow>[
+            DetailRow('First Name', rec.firstName),
+            DetailRow('Middle Name', rec.middleName),
+            DetailRow('Last Name', rec.lastName),
+            DetailRow('Suffix', rec.suffix),
+            DetailRow('Sex', rec.sex),
+            DetailRow(
+                'Birth Date',
+                rec.birthDate == null
+                    ? ''
+                    : DateFormat('MMMM d, yyyy').format(rec.birthDate!)),
+            DetailRow('Age', ageAtVisit()),
+            DetailRow('Contact', rec.contact),
+            DetailRow('Email', rec.email),
+            DetailRow('Address', rec.address),
+          ]
+        : <DetailRow>[
+            DetailRow('Name', v.displayName),
+            DetailRow('Record No', v.personId),
+            DetailRow('Role', category),
+          ];
 
-  /// One service on the visit: coloured title bar + status, then its answers
-  /// as small label/value tiles grouped by section.
-  Widget _dialogServiceCard({
-    required String title,
-    required String status,
-    required List<SummarySection> sections,
-  }) {
-    final hasData = sections.any((s) => s.rows.any(
-        (r) => r.value.trim().isNotEmpty || r.label.trim().isNotEmpty));
-    final st = status.toLowerCase();
-    final Color statusColor = st.contains('complete')
-        ? AppColors.success
-        : (st.contains('progress') ? AppColors.warning : kTextMuted);
-
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kBorder),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              color: kTeal.withValues(alpha: 0.06),
-              child: Row(
-                children: [
-                  const Icon(Icons.medical_services_outlined,
-                      size: 16, color: kTeal),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(title,
-                        style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: kTeal)),
-                  ),
-                  if (status.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(status,
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: statusColor)),
-                    ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 14, 14, 2),
-              child: !hasData
-                  ? const Padding(
-                      padding: EdgeInsets.only(bottom: 12),
-                      child: Text('No record',
-                          style: TextStyle(fontSize: 12.5, color: kTextMuted)),
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final sec in sections)
-                          if (sec.rows.isNotEmpty) _dialogSection(sec),
-                      ],
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _dialogSection(SummarySection sec) {
-    final rows = [
-      for (final r in sec.rows)
-        if (r.label.trim().isNotEmpty || r.value.trim().isNotEmpty) r
+    final termRows = <DetailRow>[
+      DetailRow('Academic Year', ay),
+      DetailRow('Semester', sem),
+      if (isStudent) ...[
+        DetailRow('Institute', rec?.institute ?? v.instituteCode),
+        DetailRow('Program', rec?.program ?? v.programCode),
+        DetailRow('Year Level', rec?.yearLevel ?? ''),
+      ] else if (isFaculty) ...[
+        DetailRow('Institute', rec?.institute ?? v.instituteCode),
+        DetailRow('Position', rec?.position ?? ''),
+      ] else ...[
+        DetailRow('Department / Office', rec?.department ?? ''),
+        DetailRow('Position', rec?.position ?? ''),
+      ],
     ];
-    if (rows.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (sec.title.trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(children: [
-                Container(
-                  width: 3,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: kTeal,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Text(sec.title.toUpperCase(),
-                    style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: kTextMuted,
-                        letterSpacing: 0.7)),
-              ]),
-            ),
-          LayoutBuilder(builder: (context, c) {
-            const gap = 10.0;
-            final twoCol = c.maxWidth > 460;
-            final colW = twoCol ? (c.maxWidth - gap) / 2 : c.maxWidth;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-                for (final r in rows)
-                  SizedBox(
-                    // Long answers (notes, remarks) take the full row.
-                    width: (r.value.length > 60 || r.label.trim().isEmpty)
-                        ? c.maxWidth
-                        : colW,
-                    child: _dialogCell(r.label, r.value),
-                  ),
-              ],
-            );
-          }),
-        ],
-      ),
-    );
-  }
 
-  Widget _dialogCell(String label, String value) {
-    final shown = value.trim().isEmpty ? '—' : value.trim();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: _soft,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: kBorder),
+    final status = _visitStatus(g);
+
+    return VisitDetailDialog(
+      header: VisitDetailHeader(
+        name: v.displayName,
+        category: category,
+        id: v.personId,
+        term: (ay.isNotEmpty || sem.isNotEmpty) ? 'AY $ay · $sem' : '',
+        accent: accent,
+        status: VisitStatusPill(label: status.label, color: status.color),
+        onClose: () => Navigator.of(ctx).pop(),
       ),
-      child: Column(
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          if (label.trim().isNotEmpty) ...[
-            Text(label.trim(),
-                style: const TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: kTextMuted)),
-            const SizedBox(height: 3),
-          ],
-          Text(shown,
-              style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: _ink,
-                  height: 1.3)),
+          VisitInfoCard(
+            title: 'Personal Information',
+            icon: Icons.person_outline,
+            rows: personalRows,
+          ),
+          VisitInfoCard(
+            title: isStudent
+                ? 'Academic Information'
+                : (isFaculty
+                    ? 'Teaching Assignment'
+                    : 'Employment Information'),
+            icon: isStudent ? Icons.school_outlined : Icons.work_outline,
+            note: !usingTerm
+                ? 'No enrolment record found — showing the latest'
+                : (laterThanVisit
+                    ? 'Earliest record on file (starts after this visit)'
+                    : null),
+            rows: termRows,
+          ),
+          for (final (i, x) in g.indexed)
+            _sessionBlock(x, multi: g.length > 1, first: i == 0),
         ],
+      ),
+      footer: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          style: OutlinedButton.styleFrom(
+            side: const BorderSide(color: kBorder),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            padding: const EdgeInsets.symmetric(vertical: 13),
+          ),
+          child: const Text('Close',
+              style: TextStyle(color: kTeal, fontWeight: FontWeight.w600)),
+        ),
       ),
     );
   }
@@ -2984,27 +2763,4 @@ class _LoadingBar extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Owns a ScrollController so a Scrollbar and its scroll view can share it.
-class _ScrollBox extends StatefulWidget {
-  const _ScrollBox({required this.builder});
-
-  final Widget Function(ScrollController controller) builder;
-
-  @override
-  State<_ScrollBox> createState() => _ScrollBoxState();
-}
-
-class _ScrollBoxState extends State<_ScrollBox> {
-  final ScrollController _controller = ScrollController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.builder(_controller);
 }
