@@ -534,7 +534,7 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
         ),
         const SizedBox(height: 12),
         Text(
-          'The clinic head created your account. Choose your own private '
+          'The clinic head created your account. Create your own private '
           'password to activate it.',
           style: TextStyle(
               color: Colors.white.withOpacity(0.85), fontSize: 15, height: 1.5),

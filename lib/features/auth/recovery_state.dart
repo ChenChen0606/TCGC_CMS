@@ -28,6 +28,33 @@ class RecoveryState {
     });
   }
 
+  /// Asks the server whether the signed-in user still exists. A leftover
+  /// login for a deleted/old account fails here ("User from sub claim in JWT
+  /// does not exist"); that stale login is then cleared so it can never be
+  /// used to change a password.
+  static Future<bool> sessionIsValid() async {
+    try {
+      final res = await supabaseClient.auth.getUser();
+      return res.user != null;
+    } on AuthException catch (e) {
+      final msg = e.message.toLowerCase();
+      final stale = e.statusCode == '401' ||
+          e.statusCode == '403' ||
+          msg.contains('sub claim') ||
+          msg.contains('jwt') ||
+          msg.contains('user_not_found');
+      debugPrint('RECOVERY: session check: ${e.statusCode} ${e.message}');
+      if (!stale) return true; // e.g. no connection: do not log anyone out
+      try {
+        await supabaseClient.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {}
+      return false;
+    } catch (e) {
+      debugPrint('RECOVERY: session check failed (not clearing): $e');
+      return true;
+    }
+  }
+
   static void _inspectLaunchUri(Uri uri) {
     final full = uri.toString();
     debugPrint('RECOVERY launch url: $full');

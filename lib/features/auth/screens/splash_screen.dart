@@ -47,6 +47,8 @@ class _SplashScreenState extends State<SplashScreen> {
     try {
       final user = supabaseClient.auth.currentUser;
       if (user == null) return null;
+      // A leftover login for a deleted account must not open any screen.
+      if (!await RecoveryState.sessionIsValid()) return null;
       final session = await AccountService.openSession(user);
       if (session == null) return null;
       AppWarmup.start();
@@ -80,7 +82,8 @@ class _SplashScreenState extends State<SplashScreen> {
         if (!mounted) return;
       }
 
-      if (supabaseClient.auth.currentSession != null) {
+      if (supabaseClient.auth.currentSession != null &&
+          await RecoveryState.sessionIsValid()) {
         RecoveryState.pending.value = false;
         // A brand-new account gets the welcome / create-password screen.
         // Only Forgot Password gets the reset screen.

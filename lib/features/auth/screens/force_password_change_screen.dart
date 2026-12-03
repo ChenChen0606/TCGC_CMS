@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:clinicmanagementsystem/core/config/supabase_config.dart';
+import 'package:clinicmanagementsystem/features/auth/screens/login_screen.dart';
 import 'package:clinicmanagementsystem/features/account/services/account_service.dart';
 import 'package:clinicmanagementsystem/features/dashboard/screens/clinic_dashboard_screen.dart';
 import 'package:clinicmanagementsystem/core/theme/app_colors.dart';
@@ -84,9 +87,23 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
       );
     } catch (e) {
       if (!mounted) return;
+      final text = '$e'.toLowerCase();
+      if (text.contains('user_not_found') || text.contains('sub claim')) {
+        // This browser still holds a login for an account that was deleted.
+        try {
+          await supabaseClient.auth.signOut(scope: SignOutScope.local);
+        } catch (_) {}
+        if (!mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          (_) => false,
+        );
+        return;
+      }
+      debugPrint('FORCE PASSWORD: failed: $e');
       setState(() {
         _submitting = false;
-        _error = 'Unable to set your password. Please try again. ($e)';
+        _error = 'Unable to set your password. Please try again.';
       });
     }
   }
