@@ -397,30 +397,39 @@ class _SetupPasswordScreenState extends State<SetupPasswordScreen> {
         (_) => false,
       );
     } catch (e) {
+      debugPrint('SETUP: save failed: $e');
       if (!mounted) return;
-      final text = '$e'.toLowerCase();
-      if (text.contains('user_not_found') || text.contains('sub claim')) {
-        // The login in this browser belongs to an account that no longer
-        // exists. Clear it and ask for a fresh link.
+
+      if (AccountService.isStaleLoginError(e)) {
+        // This browser's login points at an account id that no longer exists
+        // (for example the account was deleted and registered again). The
+        // person's real account is fine, so instead of a dead end: drop the
+        // stale login and email them a brand-new setup link right now.
         try {
           await supabaseClient.auth.signOut(scope: SignOutScope.local);
         } catch (_) {}
+        final sentTo =
+            await AccountService.sendFreshSetupLinkForUsername(_username);
         RecoveryState.pending.value = false;
         RecoveryState.isSetupLink = false;
-        RecoveryState.linkError =
-            'This setup link is no longer valid. Ask the clinic head to '
-            'send you a new one.';
+        RecoveryState.linkError = sentTo != null
+            ? 'That link was tied to an old sign-in in this browser. We sent '
+                'a NEW link to $sentTo. Open the newest email to create your '
+                'password.'
+            : 'That link is no longer valid. Ask the clinic head to send you '
+                'a new one.';
+        if (!mounted) return;
         nav.pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => const LoginScreen()),
           (_) => false,
         );
         return;
       }
+
       setState(() {
         _saving = false;
-        _error = 'Could not set your password. Please try again.';
+        _error = AccountService.friendlyPasswordError(e);
       });
-      debugPrint('SETUP: save failed: $e');
     }
   }
 

@@ -612,23 +612,81 @@ class AccountService {
     }
   }
 
+  /// True when [e] means "the login this browser holds belongs to an account
+  /// that GoTrue can no longer find" (deleted and re-created account, or a
+  /// leftover login from an earlier test). The account itself may exist fine
+  /// under a NEW id; only this browser's token points at the old one.
+  static bool isStaleLoginError(Object e) {
+    final t = '$e'.toLowerCase();
+    return t.contains('user_not_found') ||
+        t.contains('sub claim') ||
+        t.contains('session_not_found') ||
+        t.contains('session from session_id');
+  }
+
+  /// Turns a Supabase error from "set password" into a sentence a person can
+  /// act on (instead of "Please try again" for every failure).
+  static String friendlyPasswordError(Object e) {
+    final t = '$e'.toLowerCase();
+    if (t.contains('same_password') || t.contains('different from the old')) {
+      return 'Please choose a password that is different from your '
+          'temporary one.';
+    }
+    if (t.contains('weak_password') ||
+        t.contains('pwned') ||
+        t.contains('easy to guess') ||
+        t.contains('at least')) {
+      final msg = e is AuthException ? e.message : '';
+      return msg.isNotEmpty
+          ? msg
+          : 'That password is too easy to guess. Please choose a stronger one.';
+    }
+    if (t.contains('socketexception') ||
+        t.contains('failed host lookup') ||
+        t.contains('clientexception') ||
+        t.contains('network')) {
+      return 'No connection. Check your internet and try again.';
+    }
+    if (t.contains('session missing') ||
+        t.contains('authsessionmissing') ||
+        t.contains('refresh_token')) {
+      return 'Your link session ended. Please open the link in your email '
+          'again.';
+    }
+    if (e is AuthException && e.message.isNotEmpty) return e.message;
+    return 'Could not set your password. Please try again.';
+  }
+
+  /// Sets the signed-in user's own password.
+  ///
+  /// The server is asked first who this login really is. A browser can hold a
+  /// token for an account id that no longer exists (for example the account
+  /// was deleted and registered again with the same username); that used to
+  /// surface only AFTER the person typed a password, as
+  /// "User from sub claim in JWT does not exist". Now it is caught here, and
+  /// the metadata that is saved always comes from the server's copy of the
+  /// user, not from the browser's cached one.
   static Future<void> changePassword(String newPassword) async {
-    final user = _db.auth.currentUser;
+    final serverUser = (await _db.auth.getUser()).user;
+    if (serverUser == null) {
+      throw AuthException('user_not_found: no account for this login',
+          statusCode: '403', code: 'user_not_found');
+    }
 
     await _db.auth.updateUser(UserAttributes(
       password: newPassword,
       data: <String, dynamic>{
-        ...metadataOf(user),
+        ...metadataOf(serverUser),
         'must_change_password': false,
       },
     ));
 
-    if (user != null) {
-      try {
-        await _db
-            .from('useraccount')
-            .update({'must_change_password': false}).eq('user_id', user.id);
-      } catch (_) {}
+    try {
+      await _db
+          .from('useraccount')
+          .update({'must_change_password': false}).eq('user_id', serverUser.id);
+    } catch (e) {
+      debugPrint('PASSWORD: useraccount flag update failed: $e');
     }
 
     // The user now has their own password, so a setup link still sitting in
@@ -638,6 +696,24 @@ class AccountService {
       await _db.rpc('invalidate_my_setup_link');
     } catch (e) {
       debugPrint('SETUP LINK: could not cancel old link: $e');
+    }
+  }
+
+  /// Used when a setup link turned out to belong to a stale browser login:
+  /// looks the account up by username and emails a brand-new setup link.
+  /// Works while signed out. Returns the address it was sent to (for the
+  /// message), or null when no real email exists or sending failed.
+  static Future<String?> sendFreshSetupLinkForUsername(String username) async {
+    final u = username.trim().toLowerCase();
+    if (u.isEmpty) return null;
+    try {
+      final email = await resolveAuthEmailForIdentifier(u);
+      if (email == null || email.endsWith('@$authEmailDomain')) return null;
+      final ok = await sendSetupLink(email);
+      return ok ? email : null;
+    } catch (e) {
+      debugPrint('SETUP LINK: fresh link failed: $e');
+      return null;
     }
   }
 

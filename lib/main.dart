@@ -81,6 +81,15 @@ Future<void> main() async {
     }
   }
 
+  // Old-style links carry the tokens in the #fragment. Supabase signs the
+  // person in from them on its own; if the browser held a login for an
+  // account that no longer exists, make sure it cannot be the one in use.
+  if (launchUri.toString().contains('access_token=') &&
+      supabaseClient.auth.currentSession != null) {
+    await Future.delayed(const Duration(milliseconds: 600));
+    await RecoveryState.sessionIsValid(); // clears it when it is stale
+  }
+
   installHistoryRouteGuard(); // AFTER Supabase has consumed the URL
 
   RecoveryState.start(launchUri);

@@ -87,8 +87,7 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      final text = '$e'.toLowerCase();
-      if (text.contains('user_not_found') || text.contains('sub claim')) {
+      if (AccountService.isStaleLoginError(e)) {
         // This browser still holds a login for an account that was deleted.
         try {
           await supabaseClient.auth.signOut(scope: SignOutScope.local);
@@ -103,7 +102,7 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
       debugPrint('FORCE PASSWORD: failed: $e');
       setState(() {
         _submitting = false;
-        _error = 'Unable to set your password. Please try again.';
+        _error = AccountService.friendlyPasswordError(e);
       });
     }
   }
