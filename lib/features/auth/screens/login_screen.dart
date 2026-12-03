@@ -29,72 +29,56 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _recoveryOpen = false;
 
   @override
-  void initState() {
-    super.initState();
-    RecoveryState.pending.addListener(_checkRecovery);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _checkRecovery());
+void initState() {
+  super.initState();
+  RecoveryState.pending.addListener(_checkRecovery);
+  WidgetsBinding.instance.addPostFrameCallback((_) => _checkRecovery());
+}
+
+Future<void> _checkRecovery() async {
+  if (RecoveryState.linkError != null) {
+    final msg = RecoveryState.linkError;
+    RecoveryState.linkError = null;
+    if (mounted) setState(() => _error = msg);
+    return;
   }
 
-  Future<void> _checkRecovery() async {
-    if (RecoveryState.linkError != null) {
-      final msg = RecoveryState.linkError;
-      RecoveryState.linkError = null;
-      if (mounted) setState(() => _error = msg);
+  if (!RecoveryState.pending.value || _recoveryOpen) return;
+
+  // Wait up to ~5 seconds for Supabase to finish creating the session.
+  for (var i = 0; i < 20; i++) {
+    if (!mounted) return;
+    if (supabaseClient.auth.currentSession != null) {
+      _openReset();
       return;
     }
-
-    if (!RecoveryState.pending.value || _recoveryOpen) return;
-
-    // Wait up to ~5 seconds for Supabase to finish creating the session.
-    for (var i = 0; i < 20; i++) {
-      if (!mounted) return;
-      if (supabaseClient.auth.currentSession != null) {
-        _openReset();
-        return;
-      }
-      await Future.delayed(const Duration(milliseconds: 250));
-    }
-
-    if (!mounted) return;
-    RecoveryState.pending.value = false;
-    setState(() => _error =
-        'This reset link could not be verified. Please request a new one '
-            'in the same browser.');
+    await Future.delayed(const Duration(milliseconds: 250));
   }
 
-  Future<void> _openReset() async {
-    if (_recoveryOpen || !mounted) return;
-    _recoveryOpen = true;
-    RecoveryState.pending.value = false;
-    if (!await RecoveryState.sessionIsValid()) {
-      _recoveryOpen = false;
-      RecoveryState.isSetupLink = false;
-      if (mounted) {
-        setState(() => _error =
-            'This link has expired or is no longer valid. Please request a '
-                'new one.');
-      }
-      return;
-    }
-    final setup = await shouldShowSetupScreen();
-    RecoveryState.isSetupLink = false;
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) =>
-            setup ? const SetupPasswordScreen() : const ResetPasswordScreen(),
-      ),
-    );
-  }
+  if (!mounted) return;
+  RecoveryState.pending.value = false;
+  setState(() => _error =
+      'This reset link could not be verified. Please request a new one '
+      'in the same browser.');
+}
 
-  @override
-  void dispose() {
-    RecoveryState.pending.removeListener(_checkRecovery);
-    _usernameCtrl.dispose();
-    _passwordCtrl.dispose();
-    _passwordFocus.dispose();
-    super.dispose();
-  }
+void _openReset() {
+  if (_recoveryOpen || !mounted) return;
+  _recoveryOpen = true;
+  RecoveryState.pending.value = false;
+  Navigator.of(context).pushReplacement(
+    MaterialPageRoute(builder: (_) => const ResetPasswordScreen()),
+  );
+}
+
+@override
+void dispose() {
+  RecoveryState.pending.removeListener(_checkRecovery);
+  _usernameCtrl.dispose();
+  _passwordCtrl.dispose();
+  _passwordFocus.dispose();
+  super.dispose();
+}
 
   Future<void> _forgotPassword() async {
     await showDialog<void>(
@@ -103,68 +87,70 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  
+
   Future<void> _login() async {
-    final username = _usernameCtrl.text.trim();
-    final password = _passwordCtrl.text;
+  final username = _usernameCtrl.text.trim();
+  final password = _passwordCtrl.text;
 
-    if (username.isEmpty || password.isEmpty) {
-      setState(() => _error = 'Enter your username and password to sign in.');
-      return;
-    }
+  if (username.isEmpty || password.isEmpty) {
+    setState(() => _error = 'Enter your username and password to sign in.');
+    return;
+  }
 
-    if (!isSupabaseConfigured) {
-      setState(() => _error =
-          'Unable to sign in. The app is not connected to the server yet.');
-      return;
-    }
+  if (!isSupabaseConfigured) {
+    setState(() => _error =
+        'Unable to sign in. The app is not connected to the server yet.');
+    return;
+  }
 
-    if (_submitting) return;
-    setState(() {
-      _submitting = true;
-      _error = null;
-    });
+  if (_submitting) return;
+  setState(() {
+    _submitting = true;
+    _error = null;
+  });
 
-    try {
-      final email =
-          await AccountService.resolveAuthEmailForIdentifier(username);
-      debugPrint('LOGIN: username="$username" -> email="$email"');
+  try {
+    final email =
+        await AccountService.resolveAuthEmailForIdentifier(username);
+    debugPrint('LOGIN: username="$username" -> email="$email"');
 
-      if (email == null || email.isEmpty) {
-        if (!mounted) return;
-        setState(() => _error = 'Incorrect username or password.');
-        return;
-      }
-
-      final response = await supabaseClient.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-      debugPrint('LOGIN: signIn OK for ${response.user?.id}');
-
-      final authUser = response.user;
-      if (authUser == null) {
-        if (!mounted) return;
-        setState(() => _error = 'Unable to sign in. Please try again.');
-        return;
-      }
-
-      final session = await AccountService.openSession(authUser);
+    if (email == null || email.isEmpty) {
       if (!mounted) return;
-      if (session == null) {
-        setState(() => _error =
-            'Your account has been deactivated. Please contact the Clinic Head.');
-        return;
-      }
+      setState(() => _error = 'Incorrect username or password.');
+      return;
+    }
 
-      // Warm-up runs in the background; nothing here waits for it, so the
-      // dashboard opens as soon as the password is accepted.
-      AppWarmup.start();
-      resetTabHistory();
+    final response = await supabaseClient.auth.signInWithPassword(
+      email: email,
+      password: password,
+    );
+    debugPrint('LOGIN: signIn OK for ${response.user?.id}');
 
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => homeScreenFor(session)),
-      );
+    final authUser = response.user;
+    if (authUser == null) {
+      if (!mounted) return;
+      setState(() => _error = 'Unable to sign in. Please try again.');
+      return;
+    }
+
+    final session = await AccountService.openSession(authUser);
+    if (!mounted) return;
+    if (session == null) {
+      setState(() => _error =
+          'Your account has been deactivated. Please contact the Clinic Head.');
+      return;
+    }
+
+    // Warm-up runs in the background; nothing here waits for it, so the
+    // dashboard opens as soon as the password is accepted.
+    AppWarmup.start();
+    resetTabHistory();
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => homeScreenFor(session)),
+    );
     } on AuthException catch (e) {
       debugPrint('AUTH ERROR: status=${e.statusCode} message=${e.message}');
       if (!mounted) return;
@@ -194,8 +180,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       String msg;
       if (text.contains('account_deactivated')) {
-        msg =
-            'Your account has been deactivated. Please contact the Clinic Head.';
+        msg = 'Your account has been deactivated. Please contact the Clinic Head.';
       } else if (text.contains('socket') ||
           text.contains('network') ||
           text.contains('failed host lookup') ||
@@ -209,7 +194,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
-  }
+}
 
   @override
   Widget build(BuildContext context) {
@@ -464,7 +449,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+           const SizedBox(height:12),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton(
