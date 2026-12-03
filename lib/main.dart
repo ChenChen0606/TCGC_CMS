@@ -21,21 +21,38 @@ Future<void> main() async {
 
   await initSupabase();
 
-  // NEW: verify the token_hash link (works in any browser, no PKCE needed).
+  // Verify the token_hash link (works in any browser, no PKCE needed).
+  // "recovery" = Forgot Password. The others are the one-time link a new
+  // account gets so they can create their own password.
   final tokenHash = launchUri.queryParameters['token_hash'];
   final linkType = launchUri.queryParameters['type'];
-  if (tokenHash != null && linkType == 'recovery') {
+  final otpType = switch (linkType) {
+    'recovery' => OtpType.recovery,
+    'magiclink' => OtpType.magiclink,
+    'invite' => OtpType.invite,
+    'signup' => OtpType.signup,
+    'email' => OtpType.email,
+    _ => null,
+  };
+  if (tokenHash != null && otpType != null) {
+    // Whoever is signed in in this browser (for example the clinic head who
+    // just created the account) must NOT be reused. If the link then fails,
+    // nobody is signed in, instead of the wrong person's password being
+    // changed.
+    try {
+      await supabaseClient.auth.signOut(scope: SignOutScope.local);
+    } catch (_) {}
     try {
       await supabaseClient.auth.verifyOTP(
         tokenHash: tokenHash,
-        type: OtpType.recovery,
+        type: otpType,
       );
-      debugPrint('RECOVERY: token_hash verified OK');
+      debugPrint('LINK: token_hash verified OK ($linkType)');
     } on AuthException catch (e) {
-      debugPrint('RECOVERY: verifyOTP failed: ${e.message}');
+      debugPrint('LINK: verifyOTP failed: ${e.message}');
       RecoveryState.verifyError = e.message;
     } catch (e) {
-      debugPrint('RECOVERY: verifyOTP failed: $e');
+      debugPrint('LINK: verifyOTP failed: $e');
       RecoveryState.verifyError = '$e';
     }
   }
@@ -43,9 +60,15 @@ Future<void> main() async {
   // Old ?code= links (fallback)
   final code = launchUri.queryParameters['code'];
   if (code != null) {
-    for (var i = 0;
-        i < 8 && supabaseClient.auth.currentSession == null;
-        i++) {
+    // A login left over from an old (for example deleted) account must not
+    // stand in for the person this link was made for. Give Supabase a moment
+    // to finish its own sign-in from the link, then drop the leftover login
+    // if the server says it is no longer valid.
+    if (supabaseClient.auth.currentSession != null) {
+      await Future.delayed(const Duration(milliseconds: 600));
+      await RecoveryState.sessionIsValid(); // clears it when it is stale
+    }
+    for (var i = 0; i < 8 && supabaseClient.auth.currentSession == null; i++) {
       await Future.delayed(const Duration(milliseconds: 250));
     }
     if (supabaseClient.auth.currentSession == null) {
@@ -56,6 +79,15 @@ Future<void> main() async {
         RecoveryState.verifyError = '$e';
       }
     }
+  }
+
+  // Old-style links carry the tokens in the #fragment. Supabase signs the
+  // person in from them on its own; if the browser held a login for an
+  // account that no longer exists, make sure it cannot be the one in use.
+  if (launchUri.toString().contains('access_token=') &&
+      supabaseClient.auth.currentSession != null) {
+    await Future.delayed(const Duration(milliseconds: 600));
+    await RecoveryState.sessionIsValid(); // clears it when it is stale
   }
 
   installHistoryRouteGuard(); // AFTER Supabase has consumed the URL
